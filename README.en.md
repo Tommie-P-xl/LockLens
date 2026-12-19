@@ -1,0 +1,83 @@
+<p align="center">
+  <img src="docs/banner.svg" width="100%" alt="LockLens · Windows File Usage Inspector">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Tommie-P-xl/LockLens/actions/workflows/windows.yml"><img alt="Build" src="https://github.com/Tommie-P-xl/LockLens/actions/workflows/windows.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Tommie-P-xl/LockLens?color=00736e&label=release"></a>
+  <img alt="Windows 10 and 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20%C2%B7%20x64-166697">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-476174"></a>
+</p>
+
+<h3 align="center">Find the app keeping a Windows file or folder in use.</h3>
+<p align="center">Single executable · Silent tray · System light and dark themes · English and Chinese</p>
+<p align="center">
+  <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest/download/LockLens.exe"><strong>Download LockLens.exe</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest">Portable ZIP and checksums</a>
+  &nbsp; · &nbsp; <a href="README.md">简体中文</a>
+</p>
+
+**One-time scan** — Drop one file or folder onto `LockLens.exe`. Close the inspector when you finish.<br>
+**Keep it handy** — Double-click the EXE for silent tray mode. Select one item in Explorer and press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F10</kbd>.
+
+<p align="center"><img src="docs/english.png" width="749" alt="A demo process, its PID, a file conflict and the two close actions"></p>
+
+## When a file is in use
+
+1. **Check the path.** Look for the LockLens button beside supported English or Chinese Explorer dialogs. You can also open the inspector, drop an item on it or paste a path and press Enter.
+2. **Identify the app.** Check the process name, PID, executable path and example item. Select a row if several processes appear. Folder scans include the directory and its contents and can be cancelled.
+3. **Save your work.** Try **Close app** first. Respond to any save prompts. After the results refresh, retry the original operation in Explorer.
+
+> [!WARNING]
+> **Force quit** ends the entire process and may lose unsaved work. LockLens asks for confirmation and rechecks process identity and file usage. It never deletes your files.
+
+| Result | What it means |
+| --- | --- |
+| Conflict | A delete-access probe returned a sharing violation. Several apps can share a file and only some may prevent deletion. |
+| In use | The app has the target open but may allow deletion. Try the original operation first. |
+| Partial scan | Some items could not be checked. Review permissions or try a narrower path. |
+| Disabled actions | Select a process first. Critical processes, Explorer, other users and unverified processes are view-only. |
+
+## Tray and startup
+
+Look in the notification area, including hidden icons. Click to inspect or right-click for settings. Running the EXE again also opens the inspector. **Start with Windows** launches the tray at sign-in. **Add to Explorer context menu** adds file and folder commands, sometimes under **Show more options** in Windows 11. Both settings are off by default and apply only to your Windows account.
+
+<details>
+<summary><b>Installation, updates and removal</b></summary>
+
+Windows 10 version 1607 or later and Windows 11 x64. No separate runtime, driver or service is required. This executable is unsigned. Compare the output of `Get-FileHash .\LockLens.exe -Algorithm SHA256` with the matching release's `SHA256SUMS.txt`.
+
+Exit the tray and any inspector windows before replacing the EXE. Before moving or removing it, turn off the two optional integrations from the original location. The [Chinese guide](README.md) lists the per-user registry keys.
+</details>
+
+<details>
+<summary><b>Privacy, scope and fallback options</b></summary>
+
+The tray responds to desktop events and waits for user action before scanning. No scan history or telemetry is collected. Windows may contact a server when accessing network paths.
+
+The dialog button depends on the window class and title and uses the last active Explorer selection. Verify the path before acting. If the shortcut is taken or the selection is unavailable, use drag and drop.
+
+Local NTFS is the primary test target. LockLens queries native file information and falls back to [Restart Manager](https://learn.microsoft.com/windows/win32/api/restartmanager/nf-restartmanager-rmgetlist) for individual files when needed. Reparse points including links and some cloud placeholders are skipped. Network shares, drivers, restricted paths and momentary locks can produce incomplete results.
+</details>
+
+## Command line
+
+```powershell
+.\LockLens.exe --open
+.\LockLens.exe --tray
+.\LockLens.exe "C:\Example\notes.txt"
+.\LockLens.exe --en --open
+.\LockLens.exe --dark --open
+```
+
+You can also use `--zh` or `--light`. By default, the inspector follows your Windows app theme.
+
+## Build and release
+
+Install Visual Studio 2022 Build Tools with Desktop development with C++, x64 MSVC and a Windows SDK. Run `.\build.cmd test` for a build with disposable test fixtures or `.\package.ps1` to build, test and package into `dist`.
+
+[GitHub Actions](.github/workflows/windows.yml) builds branches and pull requests. To publish, update the versions in `src/app.rc` and push a matching `vX.Y.Z` tag. The release job verifies checksums before publishing the executable, portable ZIP, source ZIP and SHA-256 list.
+
+When reporting issues, include the Windows version, storage type and steps to reproduce. Redact account names, sensitive paths and filenames.
+
+[MIT License](LICENSE) · LockLens contributors

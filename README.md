@@ -1,0 +1,117 @@
+<p align="center">
+  <img src="docs/banner.svg" width="100%" alt="LockLens · Windows File Usage Inspector">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Tommie-P-xl/LockLens/actions/workflows/windows.yml"><img alt="Build" src="https://github.com/Tommie-P-xl/LockLens/actions/workflows/windows.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Tommie-P-xl/LockLens?color=00736e&label=release"></a>
+  <img alt="Windows 10 and 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20%C2%B7%20x64-166697">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-476174"></a>
+</p>
+
+<h3 align="center">Windows 提示“文件正在使用”？看看是哪个程序占着它。</h3>
+<p align="center">单文件运行 · 静默托盘 · 跟随系统明暗主题 · 支持中文和英文</p>
+
+<p align="center">
+  <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest/download/LockLens.exe"><strong>下载 LockLens.exe</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest">便携包与校验文件</a>
+  &nbsp; · &nbsp; <a href="README.en.md">English</a>
+</p>
+
+**只用一次**　把一个文件或文件夹拖到 `LockLens.exe` 图标上，检测完关掉窗口即可。<br>
+**经常使用**　双击 EXE 静默启动。在资源管理器选中一项，按 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F10</kbd>。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
+    <img src="docs/light.png" width="749" alt="LockLens 显示演示程序的进程名称、PID、删除冲突和关闭按钮">
+  </picture>
+  <br>
+  <sub><a href="docs/light.png">浅色界面</a>　·　<a href="docs/dark.png">深色界面</a>　·　<a href="docs/english.png">English UI</a></sub>
+</p>
+
+## 文件删不掉时
+
+1. **找到目标**　托盘运行时，部分中英文资源管理器占用弹窗旁会出现「LockLens · 检测占用」。单击后核对路径。没有出现按钮时，可以拖放目标，或打开检测窗口粘贴路径并按回车。
+2. **确认进程**　查看名称、PID、程序路径和占用示例。如果有多个进程，先手动选中对应的一行。扫描文件夹时会同时检查文件夹本身和子目录，可随时取消。
+3. **保存并关闭**　优先使用「正常关闭」，处理程序自己的保存提示。检测结果会自动刷新。回到资源管理器，重试删除、移动或重命名。
+
+> [!WARNING]
+> 「强制结束」会终止整个进程，未保存的工作可能丢失。LockLens 会先请求确认，并重新核对进程身份和占用关系。工具不会代你删除文件。
+
+| 看到的结果 | 如何处理 |
+| --- | --- |
+| **删除冲突** | 该对象的删除访问测试遇到共享冲突。多进程共用时，不能仅凭这一项认定具体是哪个进程阻止删除。 |
+| **正在使用** | 该进程打开了目标，但可能允许删除。先重试原操作。 |
+| **检测不完整** | 部分对象无法检查。核对权限，或缩小到具体的本地文件。 |
+| **关闭按钮不可用** | 多条结果请先选一行。关键进程、资源管理器、其他用户和无法核验身份的进程仅供查看。 |
+
+## 托盘和开机自启
+
+双击后没有弹窗是正常的。请在任务栏通知区域或隐藏图标里找放大镜图标。**单击检测，右击设置**。再次双击 EXE 也能打开检测窗口。
+
+| 右键选项 | 作用 |
+| --- | --- |
+| 开机自启 | 当前用户登录 Windows 后静默进入托盘。默认关闭。 |
+| 添加到右键菜单 | 右击文件或文件夹即可检测。Windows 11 可能需要点「显示更多选项」。默认关闭。 |
+| 退出 LockLens | 停止托盘、快捷键和占用弹窗辅助按钮。 |
+
+<details>
+<summary><b>安装、更新和卸载</b></summary>
+
+支持 Windows 10 1607 及以上、Windows 11 x64。只需一个 EXE，无需安装服务、驱动或额外运行库。建议先把 EXE 放到固定位置，再启用可选集成。发布文件尚未做数字签名，可下载同版 `SHA256SUMS.txt`，用 PowerShell 核对。
+
+```powershell
+Get-FileHash .\LockLens.exe -Algorithm SHA256
+```
+
+原地更新时退出托盘、关闭检测窗口，再替换 EXE。移动或卸载前，用原位置的程序取消已经勾选的两个选项，然后退出并移动或删除文件。
+
+两个可选功能仅作用于当前用户，使用以下注册表位置。
+
+- `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `LockLens` 值
+- `HKCU\Software\Classes\*\shell\LockLens`
+- `HKCU\Software\Classes\Directory\shell\LockLens`
+
+</details>
+
+<details>
+<summary><b>快捷键没有反应，或自动选中的路径不对？</b></summary>
+
+若其他程序已占用快捷键，托盘菜单不会显示该组合键。可直接单击图标。弹窗按钮读取最近活动的资源管理器视图所选的单个对象。多个窗口、多选、虚拟目录或某些系统版本可能导致识别失败，请改用拖放。辅助按钮依赖对话框的类型和标题，无法覆盖所有语言及第三方文件管理器。
+
+</details>
+
+<details>
+<summary><b>隐私与检测范围</b></summary>
+
+托盘响应窗口事件，只有用户发起检测才扫描目标。LockLens 不保存路径历史、不收集遥测、不上传检测结果。检测网络路径时，Windows 可能连接相应服务器。
+
+主要测试环境为本地 NTFS。程序先查询 Windows 原生文件信息，查询不可用时尝试对单个文件使用 [Restart Manager](https://learn.microsoft.com/windows/win32/api/restartmanager/nf-restartmanager-rmgetlist)。目录本身不支持此回退。重解析点（包括符号链接、目录联接和部分云端文件）会跳过。受限目录、远程共享、内核驱动和瞬时占用可能查不到。工具不修改其他进程的文件句柄。
+
+</details>
+
+## 命令行
+
+```powershell
+.\LockLens.exe --open                  # 只打开检测窗口
+.\LockLens.exe --tray                  # 静默启动，已在运行时直接返回
+.\LockLens.exe "C:\Example\notes.txt"  # 检测指定路径
+.\LockLens.exe --en --open             # 本次使用英文，也可指定 --zh
+.\LockLens.exe --dark --open           # 本次使用深色，也可指定 --light
+```
+
+## 构建和发布
+
+安装 Visual Studio 2022 或 Build Tools，勾选「使用 C++ 的桌面开发」、MSVC x64 工具和 Windows SDK。在项目根目录打开 PowerShell。
+
+```powershell
+.\build.cmd test     # 编译、运行临时文件和进程测试
+.\package.ps1        # 重新构建并测试，生成 dist 目录
+```
+
+[GitHub Actions](.github/workflows/windows.yml) 在分支推送和拉取请求中构建并测试。发布时更新 `src/app.rc` 的版本号，再推送匹配的 `vX.Y.Z` 标签。工作流校验版本和 SHA-256 后发布 EXE、便携 ZIP、源码 ZIP 及校验文件。只有标签发布任务拥有仓库写权限。
+
+提交问题时请附上 Windows 版本、操作步骤和文件所在的存储类型。请隐去用户名、真实文件路径和敏感文件名。
+
+[MIT License](LICENSE) · LockLens contributors

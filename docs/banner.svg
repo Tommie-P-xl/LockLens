@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 202" width="1080" height="202" role="img" aria-label="LockLens · Windows file usage inspector">
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".35">
+      <stop stop-color="#102432"/><stop offset="1" stop-color="#0b3a43"/>
+    </linearGradient>
+    <linearGradient id="app" x2=".8" y2="1">
+      <stop stop-color="#139da1"/><stop offset="1" stop-color="#075575"/>
+    </linearGradient>
+    <pattern id="dots" width="19" height="19" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#65bebf" opacity=".32"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1080" height="202" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1080" height="202" fill="url(#bg)"/>
+    <rect x="602" width="580" height="202" fill="url(#dots)"/>
+    <g fill="none" stroke="#65d6c9" opacity=".23">
+      <circle cx="925" cy="101" r="80"/>
+      <circle cx="925" cy="101" r="117"/>
+      <circle cx="925" cy="101" r="155"/>
+      <path d="M925 0v202M690 101h390"/>
+    </g>
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4">
+      <path d="M864 139V65q0-10 10-10h38l17 17h46q10 0 10 10v57q0 10-10 10H874q-10 0-10-10Z" fill="#103a47" stroke="#62e3ce"/>
+      <path d="M864 89h121" stroke="#62e3ce"/>
+      <path d="M885 110h54m-54 18h32" stroke="#a3e3dd"/>
+      <circle cx="977" cy="133" r="23" fill="#113140" stroke="#f1fffd" stroke-width="7"/>
+      <path d="m994 150 19 19" stroke="#f1fffd" stroke-width="9"/>
+    </g>
+    <g transform="translate(52 43)">
+      <rect width="116" height="116" rx="29" fill="url(#app)" stroke="#65e2cf" stroke-opacity=".35"/>
+      <circle cx="51" cy="51" r="28" fill="none" stroke="white" stroke-width="12"/>
+      <path d="m72 72 20 20" stroke="white" stroke-width="14" stroke-linecap="round"/>
+      <circle cx="51" cy="48" r="8.5" fill="#8fffd8"/><path d="M51 48v15" stroke="#8fffd8" stroke-width="9"/>
+    </g>
+    <g font-family="Segoe UI, Arial, sans-serif">
+      <text x="204" y="105" font-size="68" font-weight="700" letter-spacing="-2" fill="#f5fbff">LockLens</text>
+      <text x="208" y="145" fill="#91e4db" font-size="19" letter-spacing="3" font-weight="600">WINDOWS FILE USAGE INSPECTOR</text>
+    </g>
+  </g>
+</svg>
