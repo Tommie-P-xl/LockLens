@@ -15,6 +15,7 @@ inline HWND window, list, hot;
 inline HBRUSH backdrop, surface;
 inline HFONT title, body, bold;
 inline HIMAGELIST spacer;
+inline bool highContrast=false;
 inline int px(int n) { return MulDiv(n, GetDpiForWindow(window), 96); }
 inline RECT box(int id) {
     RECT rect{};
@@ -44,7 +45,8 @@ inline BOOL readColors() {
     BOOL dark = darkMode();
     HIGHCONTRASTW contrast{sizeof(contrast)};
     SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
-    if (contrast.dwFlags & HCF_HIGHCONTRASTON) {
+    highContrast=(contrast.dwFlags & HCF_HIGHCONTRASTON)!=0;
+    if (highContrast) {
         auto base = GetSysColor(COLOR_WINDOW), fg = GetSysColor(COLOR_WINDOWTEXT);
         color = {base, base, fg, fg, fg, GetSysColor(COLOR_HIGHLIGHT), GetSysColor(COLOR_HIGHLIGHTTEXT),
             base, GetSysColor(COLOR_GRAYTEXT), fg, base, fg, base};
@@ -59,6 +61,80 @@ inline BOOL readColors() {
             hex(0xb62f37), hex(0xffeeed), hex(0x994700), hex(0xffefd6)};
     }
     return dark;
+}
+
+// Paint the native scrollbar's geometry with the app palette. The transparent
+// hit test leaves scrolling, keyboard focus and accessibility with the control.
+inline LRESULT CALLBACK barPaint(HWND bar,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR ref) {
+    if (msg==WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg==WM_ERASEBKGND) return TRUE;
+    if (msg!=WM_PAINT && msg!=WM_PRINTCLIENT) return DefSubclassProc(bar,msg,w,l);
+    PAINTSTRUCT ps{};
+    HDC dc=msg==WM_PAINT ? BeginPaint(bar,&ps) : (HDC)w;
+    RECT r{};
+    GetClientRect(bar,&r);
+    FillRect(dc,&r,surface);
+    SCROLLBARINFO info{sizeof(info)};
+    if (GetScrollBarInfo((HWND)ref,OBJID_VSCROLL,&info)) {
+        int mid=r.right/2,half=std::max(3,mid*2/5);
+        if (info.xyThumbBottom>info.xyThumbTop) {
+            RECT thumb{mid-half,info.xyThumbTop,mid+half,info.xyThumbBottom};
+            COLORREF fill=GetCapture()==(HWND)ref ? color.accent : color.muted;
+            rounded(dc,thumb,fill,fill,8);
+        }
+        auto pen=CreatePen(PS_SOLID,px(2),color.muted);
+        auto old=SelectObject(dc,pen);
+        for (int sign:{-1,1}) {
+            int y=sign<0 ? info.dxyLineButton/2 : r.bottom-info.dxyLineButton/2;
+            MoveToEx(dc,mid-half,y-sign,nullptr);
+            LineTo(dc,mid,y+sign*(half-1));
+            LineTo(dc,mid+half,y-sign);
+        }
+        SelectObject(dc,old);
+        DeleteObject(pen);
+    }
+    if (msg==WM_PAINT) EndPaint(bar,&ps);
+    return 0;
+}
+inline LRESULT CALLBACK syncBar(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR ref) {
+    auto result=DefSubclassProc(h,msg,w,l);
+    HWND bar=(HWND)ref;
+    switch (msg) {
+    case WM_PAINT: case WM_NCPAINT: case WM_VSCROLL: case WM_MOUSEWHEEL:
+    case WM_SIZE: case WM_SHOWWINDOW: case WM_KEYDOWN: case WM_CAPTURECHANGED:
+    case WM_THEMECHANGED: case WM_SETTINGCHANGE: {
+        if (!IsWindow(bar)) break;
+        SCROLLBARINFO info{sizeof(info)};
+        if (highContrast || !(GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE) ||
+            !GetScrollBarInfo(h,OBJID_VSCROLL,&info) ||
+            (info.rgstate[0]&(STATE_SYSTEM_INVISIBLE|STATE_SYSTEM_OFFSCREEN))) {
+            if (GetWindowLongPtrW(bar,GWL_STYLE)&WS_VISIBLE) ShowWindow(bar,SW_HIDE);
+            break;
+        }
+        RECT bounds=info.rcScrollBar,old{};
+        GetWindowRect(bar,&old);
+        if (!EqualRect(&bounds,&old) || !(GetWindowLongPtrW(bar,GWL_STYLE)&WS_VISIBLE)) {
+            MapWindowPoints(HWND_DESKTOP,GetParent(h),(POINT*)&bounds,2);
+            SetWindowPos(bar,HWND_TOP,bounds.left,bounds.top,bounds.right-bounds.left,
+                bounds.bottom-bounds.top,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        }
+        InvalidateRect(bar,nullptr,FALSE);
+        if (msg==WM_VSCROLL) UpdateWindow(bar);
+        break;
+    }
+    }
+    return result;
+}
+inline void themeScrollbar(HWND control) {
+    HWND bar=CreateWindowExW(0,L"STATIC",nullptr,WS_CHILD|SS_NOTIFY,0,0,0,0,
+                             GetParent(control),nullptr,instance,nullptr);
+    if (!bar) return;
+    if (!SetWindowSubclass(bar,barPaint,1,(DWORD_PTR)control) ||
+        !SetWindowSubclass(control,syncBar,1,(DWORD_PTR)bar)) {
+        DestroyWindow(bar);
+        return;
+    }
+    SetWindowLongPtrW(control,GWL_STYLE,GetWindowLongPtrW(control,GWL_STYLE)|WS_CLIPSIBLINGS);
 }
 inline void refresh() {
     BOOL dark = readColors();
@@ -215,6 +291,7 @@ inline void layout() {
     title = CreateFontIndirectW(&lf);
     for (int id=ID_TITLE; id<=ID_ABORT; ++id)
         SendDlgItemMessageW(window,id,WM_SETFONT,(WPARAM)(id==ID_TITLE?title:id==ID_INFO?bold:body),TRUE);
+    SendDlgItemMessageW(window,ID_USAGE,WM_SETFONT,(WPARAM)body,TRUE);
     for (auto font : {oldTitle,oldBody,oldBold}) if (font) DeleteObject(font);
     RECT rect{};
     GetClientRect(list,&rect);
@@ -230,7 +307,8 @@ inline void layout() {
 inline void init(HWND h, HWND lv) {
     window = h;
     list = lv;
-    for (int id : {ID_FILE,ID_DIR,ID_SCAN,ID_CLOSE,ID_FORCE})
+    themeScrollbar(list);
+    for (int id : {ID_FILE,ID_DIR,ID_SCAN,ID_CLOSE,ID_FORCE,ID_USAGE})
         SetWindowSubclass(GetDlgItem(h,id),hoverButton,1,0);
     layout();
     refresh();

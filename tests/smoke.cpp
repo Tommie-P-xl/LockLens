@@ -12,6 +12,14 @@ static int helper(const wchar_t* path, const wchar_t* ready) {
     DWORD share = wcsstr(ready,L"-shared") ? FILE_SHARE_READ : 0;
     held = CreateFileW(path, GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (held == INVALID_HANDLE_VALUE) return 2;
+    Handle nested(nullptr), compatible(nullptr);
+    if (wcsstr(ready,L"-tree")) {
+        auto directory=fs::path(path).parent_path() / L"nested";
+        nested.h=CreateFileW((directory/L"demo.txt").c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr);
+        compatible.h=CreateFileW((directory/L"open.txt").c_str(),GENERIC_READ,
+            FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
+        if (!nested || !compatible) return 4;
+    }
     WNDCLASSW cls{};
     cls.lpszClassName = L"LockLensFixture";
     cls.lpfnWndProc = window;
@@ -36,6 +44,16 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(DeleteTask::permanent(L"Deleting 1 item from Files - Interrupted - 0% complete"));
     CHECK(DeleteTask::permanent(L"Deleting 1,200 items from Files"));
     CHECK(DeleteTask::permanent(L"Permanently deleting 1 item"));
+    CHECK(DeleteTask::permanent(L"Permanently deleting 2 files from Data"));
+    CHECK(DeleteTask::permanent(L"Deleting 1 folder from Desktop"));
+    CHECK(DeleteTask::permanent(L"正在从 示例 中永久删除 2 个项目 - 已中断"));
+    CHECK(DeleteTask::permanent(L"正在從 測試 永久刪除 3 個項目"));
+    CHECK(DeleteTask::permanent(L"正在永久删除1个文件夹"));
+    CHECK(!DeleteTask::permanent(L"Deleting 1 itemized list"));
+    CHECK(!DeleteTask::permanent(L"Deleting 1,2 items from Files"));
+    CHECK(!DeleteTask::permanent(L"Recycling 2 files from Permanently deleting 2 files"));
+    CHECK(!DeleteTask::permanent(L"正在从 文档 中移动 2 个项目"));
+    CHECK(!DeleteTask::permanent(L"正在从 永久删除 2 个项目 中回收 1 个项目"));
     CHECK(!DeleteTask::permanent(L"Recycling 1 item from Downloads"));
     CHECK(!DeleteTask::permanent(L"Moving 1 item from Deleting 1 item"));
     CHECK(!DeleteTask::permanent(L"正在从 示例 中回收 1 个项目 - 已中断"));
@@ -59,9 +77,19 @@ int wmain(int argc, wchar_t** argv) {
     folder.original.item=L"demo.txt";
     folder.original.summary=L"Deleting 2 items from "+key+L" - Interrupted";
     Target checked, parent;
+    Target invalid;
+    CHECK(!invalid.capture(L"C:\\") && !invalid.capture(L"\\\\example\\share"));
+    CHECK(!invalid.capture(file.wstring()+L":stream") && !invalid.capture(L"*.txt"));
     CHECK(checked.capture(file.wstring()) && parent.capture(dir.wstring()));
     CHECK(!unrelated.accepts(checked));
     CHECK(original.accepts(checked) && folder.accepts(parent));
+    DeleteTask variant;
+    variant.original.summary=L"正在从 测试 space 中永久删除 2 个项目 - 已中断";
+    CHECK(variant.accepts(checked) && variant.itemCount()==2);
+    variant.original.summary=L"正在從 测试 space 刪除 3 個項目";
+    CHECK(variant.accepts(checked) && variant.itemCount()==3);
+    variant.original.summary=L"Permanently deleting 3 files from 测试 space - Interrupted";
+    CHECK(variant.accepts(checked) && variant.itemCount()==3);
     CHECK(original.itemCount()==1 && folder.itemCount()==2);
     unrelated.original.summary=L"正在从 文档 - 2026 中删除 1,023 个项目 - 已完成 12%";
     CHECK(unrelated.itemCount()==1023);
@@ -92,9 +120,15 @@ int wmain(int argc, wchar_t** argv) {
         scan(self);
         for (auto& o : self.result.owners) CHECK(o.pid != GetCurrentProcessId());
     }
-    for (int test = 0; test < 3; ++test) {
+    auto nested=dir/L"nested";
+    CHECK(fs::create_directory(nested));
+    for (auto name:{L"demo.txt",L"open.txt"}) {
+        Handle f(CreateFileW((nested/name).c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr));
+        CHECK(f);
+    }
+    for (int test = 0; test < 4; ++test) {
         auto target = test == 1 ? dir : file;
-        wstring title = key+std::to_wstring(test) + (test == 0 ? L"-shared" : L"");
+        wstring title = key+std::to_wstring(test) + (test == 0 ? L"-shared" : test==3 ? L"-tree" : L"");
         Handle ready(CreateEventW(nullptr, TRUE, FALSE, title.c_str()));
         wstring cmd = L"\"" + processPath(GetCurrentProcess()) + L"\" \"" + target.wstring() + L"\" " + title;
         STARTUPINFOW si{sizeof(si)};
@@ -125,7 +159,23 @@ int wmain(int argc, wchar_t** argv) {
         scan(job);
         auto& owners = job.result.owners;
         auto it = std::find_if(owners.begin(), owners.end(), [&](auto& o){return o.pid == pi.dwProcessId;});
-        CHECK(it != owners.end() && it->conflict && it->example == target.wstring());
+        CHECK(it != owners.end() && it->conflict && (test==3 || it->example == target.wstring()));
+        if (test==0) {
+            CHECK(job.result.conflicts==1 && job.result.usage.size()==1);
+            auto& ids=job.result.usage.front().pids;
+            CHECK(std::count(ids.begin(),ids.end(),pi.dwProcessId)==1);
+            CHECK(std::count(ids.begin(),ids.end(),secondPid)==1);
+        }
+        if (test==3) {
+            CHECK(it->hits==3 && job.result.conflicts==2);
+            for (auto path:{file,nested/L"demo.txt",nested/L"open.txt"}) {
+                auto& usage=job.result.usage;
+                auto entry=std::find_if(usage.begin(),usage.end(),[&](auto& use){ return path==use.path; });
+                CHECK(entry!=usage.end() && entry->conflict==(path.filename()!=L"open.txt"));
+                CHECK(std::count(entry->pids.begin(),entry->pids.end(),pi.dwProcessId)==1);
+            }
+            puts("PASS: one process, two locked paths with the same name and one delete-shared file.");
+        }
         if (!session) {
             // A service-hosted CI worker must never be allowed to terminate session 0.
             CHECK(!it->allowed && closeOwner(*it, true) == Action::Denied);
@@ -160,6 +210,9 @@ int wmain(int argc, wchar_t** argv) {
         for (auto& owner : again.result.owners) CHECK(owner.pid != pi.dwProcessId);
         CHECK(fs::exists(file));
     }
+    fs::remove(nested/L"demo.txt");
+    fs::remove(nested/L"open.txt");
+    fs::remove(nested);
     auto sibling=dir / L"keep.txt";
     { Handle f(CreateFileW(sibling.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr)); CHECK(f); }
     Target fresh, kept;

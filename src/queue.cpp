@@ -3,6 +3,7 @@
 #include <thread>
 #include <set>
 #include <deque>
+#include <map>
 
 namespace {
 constexpr UINT addOperation=WM_APP+60;
@@ -30,6 +31,7 @@ Entries rows;
 HWND panel, items, processes;
 std::deque<std::pair<HWND,HWND>> incoming;
 bool syncing=false, busy=false;
+bool manual=false;
 int focused=-1;
 HIMAGELIST padding=nullptr;
 
@@ -81,12 +83,13 @@ void updateRow(int index) {
     auto& path=entry->target.path;
     wstring state,summary;
     if (path.empty()) state=tr(L"仅可取消",L"Cancel only");
-    else if (!entry->ready) state=tr(L"检测中…",L"Scanning…");
+    else if (!entry->ready) state=tr(L"检测中 ",L"Scan ")+number(entry->work->job.count.load());
     else {
         auto& result=entry->work->job.result;
         if (!entry->error.empty()) state=entry->error;
         else if (!eligible(entry)) state=tr(L"无法核验",L"Unverified");
         else if (result.owners.empty()) state=tr(L"未见占用",L"No lock");
+        else if (result.conflicts) state=tr(L"删除冲突 ",L"Conflicts ")+number(result.conflicts);
         else state=tr(L"正在使用",L"In use");
         if (!result.owners.empty()) {
             summary=leaf(result.owners.front().image);
@@ -99,6 +102,7 @@ void updateRow(int index) {
 void details() {
     syncing=true;
     ListView_DeleteAllItems(processes);
+    enable(ID_USAGE,false);
     if (focused<0 || focused>=static_cast<int>(rows.size())) {
         label(ID_SELECTED,L"");
         label(ID_IMAGE,tr(L"选择一行查看占用进程",L"Select a row to inspect processes"));
@@ -107,9 +111,14 @@ void details() {
         label(ID_SELECTED,row->target.path.empty()?row->batch->task.original.summary:row->target.path);
         label(ID_IMAGE,tr(L"占用进程   ·   勾选要结束的进程",L"Processes   ·   Check the ones to end"));
         if (row->ready) {
-            auto& owners=row->work->job.result.owners;
-            if (!eligible(row)) label(ID_IMAGE,tr(L"目标或扫描结果无法核验，请取消后重试。",L"Cannot verify this target. Cancel and try again."));
+            auto& result=row->work->job.result;
+            auto& owners=result.owners;
+            enable(ID_USAGE,!result.error && !result.usage.empty());
+            if (result.skipped) label(ID_IMAGE,tr(L"检测不完整，跳过项目或目录树 ",L"Partial scan. Skipped items or trees ")+number(result.skipped));
+            else if (!eligible(row)) label(ID_IMAGE,tr(L"目标或扫描结果无法核验，请取消后重试。",L"Cannot verify this target. Cancel and try again."));
             else if (owners.empty()) label(ID_IMAGE,tr(L"未检测到占用进程",L"No process detected"));
+            else label(ID_IMAGE,tr(L"删除冲突 ",L"Conflicts ")+number(result.conflicts)+L" / "+number(result.usage.size())+
+                tr(L" 项  ·  勾选要结束的进程",L" items in use  ·  Check processes to end"));
             for (int i=0;i<static_cast<int>(owners.size());++i) {
                 auto& o=owners[i];
                 insert(processes,i,processName(o));
@@ -147,7 +156,6 @@ void scanEntries(const Entries& entries) {
         row->chosen.clear();
         row->work=std::make_shared<Work>();
         row->work->job.path=row->target.path;
-        row->work->job.preferredItem=row->batch->task.original.item;
         work.push_back(row->work);
     }
     if (work.empty()) return;
@@ -164,16 +172,24 @@ void scanEntries(const Entries& entries) {
 }
 void pollResults() {
     bool changed=false, waiting=false;
-    for (auto& row:rows) {
+    for (int i=0;i<static_cast<int>(rows.size());++i) {
+        auto& row=rows[i];
         if (row->ready || !row->work) continue;
-        if (!row->work->finished) { waiting=true; continue; }
+        if (!row->work->finished) { waiting=true; updateRow(i); continue; }
         row->ready=true;
         changed=true;
         auto& job=row->work->job;
         if (!row->target.unchanged()) job.result.error=ERROR_FILE_INVALID;
+        // Explorer can stop at any descendant, including the second file
+        // held by the same process. Never match just the owner's example.
+        if (!row->batch->verified && !job.result.error) {
+            for (auto& use:job.result.usage) if (row->batch->task.matches(use.path)) {
+                row->batch->verified=true;
+                break;
+            }
+        }
         for (auto& o:job.result.owners) {
-            if (!row->batch->verified && row->batch->task.matches(o.example)) row->batch->verified=true;
-            row->chosen.push_back(job.result.owners.size()==1 && o.allowed);
+            row->chosen.push_back(job.result.owners.size()==1 && o.allowed && o.conflict);
         }
     }
     if (!waiting) KillTimer(panel,1);
@@ -238,6 +254,7 @@ INT_PTR CALLBACK reviewProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         auto& r=*reinterpret_cast<Review*>(l);
         SetDlgItemTextW(h,ID_TITLE,r.title.c_str());
         SetDlgItemTextW(h,ID_HINT,r.warning.c_str());
+        ui::themeScrollbar(GetDlgItem(h,ID_REVIEW));
         SendDlgItemMessageW(h,ID_REVIEW,EM_SETLIMITTEXT,0,0);
         if (!SetDlgItemTextW(h,ID_REVIEW,r.content.c_str()) ||
             GetWindowTextLengthW(GetDlgItem(h,ID_REVIEW))!=static_cast<int>(r.content.size())) {
@@ -245,12 +262,20 @@ INT_PTR CALLBACK reviewProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             return TRUE;
         }
         SetDlgItemTextW(h,ID_FORCE,r.yes.c_str());
+        if (r.yes.empty()) ShowWindow(GetDlgItem(h,ID_FORCE),SW_HIDE);
         SetDlgItemTextW(h,IDCANCEL,tr(L"返回",L"Back"));
         for (int id:{ID_TITLE,ID_HINT,ID_REVIEW,ID_FORCE,IDCANCEL})
             SendDlgItemMessageW(h,id,WM_SETFONT,(WPARAM)(id==ID_TITLE?ui::title:ui::body),TRUE);
-        BOOL dark=darkMode();
+        BOOL dark=darkMode() && !ui::highContrast;
         DwmSetWindowAttribute(h,20,&dark,sizeof(dark));
         SetFocus(GetDlgItem(h,IDCANCEL));
+        return FALSE;
+    }
+    case WM_THEMECHANGED: case WM_SETTINGCHANGE: case WM_SYSCOLORCHANGE: {
+        ui::refresh();
+        BOOL dark=darkMode() && !ui::highContrast;
+        DwmSetWindowAttribute(h,20,&dark,sizeof(dark));
+        RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_FRAME|RDW_ALLCHILDREN);
         return FALSE;
     }
     case WM_CTLCOLORDLG: return (INT_PTR)ui::backdrop;
@@ -439,7 +464,7 @@ void drawRow(HWND table,NMLVCUSTOMDRAW& paint) {
 
 void init(HWND h) {
     panel=h;
-    SetWindowTextW(h,queueTitle);
+    SetWindowTextW(h,manual ? L"LockLens · Review" : queueTitle);
     SendMessageW(h,WM_SETICON,ICON_BIG,(LPARAM)LoadIconW(instance,MAKEINTRESOURCEW(ID_ICON)));
     items=GetDlgItem(h,ID_LIST);
     processes=GetDlgItem(h,ID_PROCESSES);
@@ -447,12 +472,18 @@ void init(HWND h) {
     label(ID_GUIDE,tr(L"勾选要处理的项目，单击名称查看进程。未勾选项目不会被删除。",
                       L"Check targets, then click a name to review processes. Unchecked items are kept."));
     label(ID_HINT,tr(L"操作会停止对应的原删除批次。已删除的项目无法恢复。",L"The original batch will stop. Items already deleted cannot be restored."));
+    if (manual) {
+        label(ID_TITLE,tr(L"永久删除前检查",L"Review before deleting"));
+        label(ID_HINT,tr(L"这里只处理勾选项。请先停止其他窗口或命令中的删除任务。",L"Stop any other delete operation first. Only checked items will be handled here."));
+    }
+    label(ID_USAGE,tr(L"占用明细",L"Usage details"));
     label(ID_ABORT,tr(L"取消删除",L"Cancel delete"));
     label(ID_CLOSE,tr(L"仅结束进程",L"End processes only"));
     label(ID_ALL,tr(L"全选",L"All"));
     label(ID_NONE,tr(L"取消全选",L"Clear"));
     label(ID_SCAN,tr(L"刷新",L"Rescan"));
     for (auto table:{items,processes}) {
+        ui::themeScrollbar(table);
         ListView_SetExtendedListViewStyle(table,LVS_EX_CHECKBOXES|LVS_EX_FULLROWSELECT|
             LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
         for (int i=0;i<(table==items?3:2);++i) {
@@ -464,7 +495,7 @@ void init(HWND h) {
     }
     ui::window=h;
     ui::list=items;
-    for (int id:{ID_ALL,ID_NONE,ID_SCAN,ID_ABORT,ID_CLOSE,ID_FORCE})
+    for (int id:{ID_ALL,ID_NONE,ID_SCAN,ID_ABORT,ID_CLOSE,ID_FORCE,ID_USAGE})
         SetWindowSubclass(GetDlgItem(h,id),ui::hoverButton,1,0);
     layout();
     colors();
@@ -512,6 +543,7 @@ INT_PTR CALLBACK queueProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     switch (msg) {
     case WM_INITDIALOG: init(h); return TRUE;
     case addOperation:
+        if (manual) return TRUE;
         incoming.emplace_back((HWND)w,(HWND)l);
         PostMessageW(h,drainPending,0,0);
         return TRUE;
@@ -574,6 +606,12 @@ INT_PTR CALLBACK queueProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         int id=LOWORD(w);
         if (id==IDCANCEL) { PostMessageW(h,WM_CLOSE,0,0); return TRUE; }
         if (!IsWindowEnabled(GetDlgItem(h,id))) return TRUE;
+        if (id==ID_USAGE && focused>=0 && rows[focused]->ready) {
+            busy=true;
+            showUsage(panel,rows[focused]->work->job.result);
+            busy=false;
+            PostMessageW(h,drainPending,0,0);
+        }
         if (id==ID_ALL || id==ID_NONE) checkAll(id==ID_ALL);
         if (id==ID_SCAN) {
             for (auto& r:rows) r->error.clear();
@@ -594,7 +632,60 @@ INT_PTR CALLBACK queueProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     }
     return FALSE;
 }
+int showQueue() {
+    auto result=DialogBoxParamW(instance,MAKEINTRESOURCEW(ID_QUEUE),nullptr,queueProc,0);
+    for (auto& row:rows) if (row->work) row->work->job.cancel=true;
+    rows.clear();
+    ui::release();
+    if (padding) ImageList_Destroy(padding);
+    return result<0?42:static_cast<int>(result);
+}
 } // namespace
+
+void showUsage(HWND owner,const Result& result) {
+    Review r;
+    r.title=tr(L"占用明细",L"Usage details");
+    r.warning=tr(L"删除冲突 ",L"Conflicts ")+number(result.conflicts)+
+        tr(L" 项    其他占用 ",L"    Other open items ")+number(result.usage.size()-result.conflicts)+
+        tr(L" 项    跳过 ",L"    Skipped ")+number(result.skipped)+
+        tr(L"\r\n冲突按路径判断。同一文件的多个进程不一定都阻止删除。",
+           L"\r\nA conflict applies to a path. Some of its processes may allow deletion.");
+    std::map<DWORD,wstring> names;
+    for (const auto& o:result.owners) names[o.pid]=processName(o);
+    for (bool conflict:{true,false}) {
+        for (const auto& use:result.usage) {
+            if (use.conflict!=conflict) continue;
+            r.content+=(conflict?tr(L"[删除冲突]  ",L"[Conflict]  "):tr(L"[正在使用]  ",L"[In use]  "))+use.path+L"\r\n";
+            for (DWORD pid:use.pids) r.content+=L"    "+names.at(pid)+L"\r\n";
+            r.content+=L"\r\n";
+        }
+    }
+    DialogBoxParamW(instance,MAKEINTRESOURCEW(ID_CONFIRM),owner,reviewProc,(LPARAM)&r);
+}
+
+int reviewDeletion(const vector<wstring>& paths) {
+    // Explicit requests have no Explorer operation to cancel. Keep them
+    // isolated from the live queue and require an explicit selection.
+    manual=true;
+    auto batch=std::make_shared<Batch>();
+    batch->verified=true;
+    batch->task.detached=true;
+    for (const auto& path:paths) {
+        auto row=std::make_shared<Row>();
+        if (!row->target.capture(path)) {
+            MessageBoxW(nullptr,tr(L"包含无效或无法核验的路径，未执行操作。请使用完整路径。",
+                L"Invalid or unverifiable item. Use full paths. No action taken."),L"LockLens",MB_ICONWARNING);
+            return 1;
+        }
+        row->batch=batch;
+        rows.push_back(row);
+    }
+    if (rows.empty()) {
+        MessageBoxW(nullptr,tr(L"请先在资源管理器选中项目，或传入完整路径。",L"Select Explorer items or supply full paths."),L"LockLens",MB_ICONINFORMATION);
+        return 1;
+    }
+    return showQueue();
+}
 
 int runQueue(HWND source,HWND explorer) {
     Handle single(CreateMutexW(nullptr,FALSE,L"Local\\LockLens.DeleteQueue.v1"));
@@ -612,10 +703,5 @@ int runQueue(HWND source,HWND explorer) {
         if (FindWindowW(L"#32770",queueTitle)) return 42;
     }
     if (!append(source,explorer)) return 42;
-    auto result=DialogBoxParamW(instance,MAKEINTRESOURCEW(ID_QUEUE),nullptr,queueProc,0);
-    for (auto& row:rows) if (row->work) row->work->job.cancel=true;
-    rows.clear();
-    ui::release();
-    if (padding) ImageList_Destroy(padding);
-    return result<0?42:static_cast<int>(result);
+    return showQueue();
 }

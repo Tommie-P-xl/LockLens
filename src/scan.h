@@ -26,14 +26,20 @@ struct Owner {
     unsigned hits = 0;
     bool conflict = false, allowed = false;
 };
+struct Usage {
+    wstring path;
+    vector<DWORD> pids;
+    bool conflict;
+};
 struct Result {
     vector<Owner> owners;
+    vector<Usage> usage;
+    unsigned conflicts = 0;
     unsigned skipped = 0;
     DWORD error = 0;
 };
 struct Job {
     wstring path;
-    wstring preferredItem;
     std::atomic<bool> cancel{false};
     std::atomic<unsigned> count{0};
     Result result;

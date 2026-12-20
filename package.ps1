@@ -21,7 +21,7 @@ function New-LockLensPackage([string]$Suffix, [string[]]$Entries) {
     Move-Item -LiteralPath $temp -Destination $path -Force
     return $path
 }
-$common = @('LICENSE','README.md','README.en.md','docs/banner.svg','docs/light.png','docs/dark.png','docs/english.png','docs/queue.png')
+$common = @('LICENSE','README.md','README.en.md','docs/banner.svg','docs/light.png','docs/dark.png','docs/english.png','docs/queue.png','docs/usage.png')
 $binary = Join-Path $out 'LockLens.exe'
 Copy-Item -LiteralPath .\build\LockLens.exe -Destination $binary -Force
 $portable = New-LockLensPackage 'windows-x64' ($common + @('build/LockLens.exe'))

@@ -10,13 +10,13 @@ constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run
 constexpr wchar_t fileKey[] = L"Software\\Classes\\*\\shell\\LockLens";
 constexpr wchar_t folderKey[] = L"Software\\Classes\\Directory\\shell\\LockLens";
 constexpr UINT trayEvent = WM_APP+1;
-enum { Open = 1, Inspect, Startup, Context, Exit, Prompt };
+enum { Open = 1, Inspect, Startup, Context, Exit, Prompt, ReviewSelection };
 HWND tray, tip, button, lastExplorer, sourceDialog;
 HANDLE checking = nullptr;
 HWND checkedDialog = nullptr;
 HWINEVENTHOOK hook, titleHook, showHook;
 HWND recentFolder;
-struct PendingWindow { HWND dialog, source; ULONGLONG expires; };
+struct PendingWindow { HWND dialog, source; DWORD pid, thread; bool reported=false; };
 vector<PendingWindow> pending;
 UINT taskbar;
 bool hotkey;
@@ -57,9 +57,9 @@ bool toggleMenu(bool remove) {
     return ok;
 }
 
-void launch(HWND source = nullptr) {
+void launch(HWND source = nullptr,bool review=false) {
     wstring cmd = quoted() + tr(L" --zh", L" --en") +
-                  (source ? L" --selection " + std::to_wstring((UINT_PTR)source) : L" --open");
+                  (source ? (review?L" --review-selection ":L" --selection ") + std::to_wstring((UINT_PTR)source) : L" --open");
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if (CreateProcessW(exePath.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0,
@@ -81,6 +81,8 @@ void popup() {
     wstring entry = tr(L"检测资源管理器选中项",L"Inspect Explorer selection");
     if (hotkey) entry += L"\tCtrl+Alt+F10";
     AppendMenuW(menu, MF_STRING | (IsWindow(lastExplorer) ? 0 : MF_GRAYED), Inspect, entry.c_str());
+    AppendMenuW(menu, MF_STRING | (IsWindow(lastExplorer) ? 0 : MF_GRAYED), ReviewSelection,
+        tr(L"永久删除前检查所选项…",L"Review selection before deleting…"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (automatic && !blocked ? MF_CHECKED : 0), Startup,
         blocked ? tr(L"开机自启 · 系统已禁用…",L"Start with Windows · Disabled by system…") :
@@ -102,6 +104,7 @@ void popup() {
     switch (cmd) {
     case Open: launch(); break;
     case Inspect: launch(lastExplorer); break;
+    case ReviewSelection: launch(lastExplorer,true); break;
     case Startup:
         if (blocked) {
             auto answer=MessageBoxW(tray,tr(L"Windows 已禁用此启动项。是否打开启动应用设置？选择“否”将移除本程序的启动项。",
@@ -182,14 +185,16 @@ void CALLBACK shown(HWINEVENTHOOK,DWORD,HWND h,LONG object,LONG child,DWORD,DWOR
     }
     if (wcscmp(name,L"OperationStatusWindow")) return;
     DWORD pid=0;
-    GetWindowThreadProcessId(h,&pid);
+    DWORD thread=GetWindowThreadProcessId(h,&pid);
     if (!isExplorerProcess(pid)) return;
     for (auto& job:pending) if (job.dialog==h) return;
     HWND source=lastExplorer;
-    if ((!source || source==GetShellWindow() || !IsWindowVisible(source)) && IsWindowVisible(recentFolder))
+    HWND owner=GetAncestor(h,GA_ROOTOWNER);
+    if (explorerWindow(owner)) source=owner;
+    if ((!source || !IsWindowVisible(source)) && IsWindowVisible(recentFolder))
         source=recentFolder;
-    pending.push_back({h,source,GetTickCount64()+4000});
-    if (pending.size()==1) SetTimer(tray,3,250,nullptr);
+    pending.push_back({h,source,pid,thread});
+    SetTimer(tray,3,250,nullptr);
 }
 void CALLBACK foreground(HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DWORD) {
     if (!h || h == tip) return;
@@ -245,13 +250,18 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w==1) { KillTimer(h,1); prompt(); }
         if (w==3) {
+            // Large deletes can reach the first conflict minutes later.
+            // Keep only live Explorer operation windows, not a global poll.
             pending.erase(std::remove_if(pending.begin(),pending.end(),[](auto& job) {
-                if (!IsWindow(job.dialog) || GetTickCount64()>job.expires) return true;
-                if (!IsWindowVisible(job.dialog) || !inUseTitle(job.dialog)) return false;
-                openInterruptedDelete(job.dialog,job.source);
-                return true;
+                DWORD pid=0;
+                if (GetWindowThreadProcessId(job.dialog,&pid)!=job.thread || pid!=job.pid ||
+                    !IsWindowVisible(job.dialog)) return true;
+                if (!inUseTitle(job.dialog)) job.reported=false;
+                else if (!job.reported) job.reported=openInterruptedDelete(job.dialog,job.source);
+                return false;
             }),pending.end());
             if (pending.empty()) KillTimer(h,3);
+            else SetTimer(h,3,1000,nullptr);
         }
         if (w==2) {
             if (checking && WaitForSingleObject(checking,0)==WAIT_TIMEOUT &&

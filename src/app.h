@@ -24,6 +24,7 @@
 #define ID_SELECTED 121
 #define ID_CONFIRM 122
 #define ID_REVIEW 123
+#define ID_USAGE 124
 #ifndef RC_INVOKED
 #include "scan.h"
 #include <shellapi.h>
@@ -44,6 +45,8 @@ inline bool darkMode() {
 }
 int runTray(bool silent);
 int runQueue(HWND source, HWND explorer);
+int reviewDeletion(const vector<wstring>& paths);
+void showUsage(HWND owner, const Result& result);
 vector<wstring> selectedPaths(HWND explorer);
 wstring selectedPath(HWND explorer);
 #endif

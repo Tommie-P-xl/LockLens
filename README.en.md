@@ -22,12 +22,20 @@
 
 <p align="center"><img src="docs/english.png" width="749" alt="A demo process, its PID, a file conflict and the two close actions"></p>
 
-## When Shift + Delete is blocked
+## Several locked files in one folder
+
+Once Explorer reports the first lock and LockLens can verify the selected folder, it scans the remaining tree. There is no need to skip files one by one. Open **Usage details** for the full paths, process names and PIDs. A count of **Conflicts 2 / 3** means two of three open paths had a delete-sharing conflict. Files with the same name in different folders are listed separately. A shared process is ended only once.
+
+To check before deleting, select one or more items in Explorer or on the desktop and choose **Review selection before deleting…** from the tray menu. This separate window starts with no items checked. Stop other deletion tasks first. The details list is read-only. Checking a folder for deletion includes all its contents.
+
+## When permanent deletion is blocked
 
 Run the tray app and use Explorer as usual. Supported English and Chinese permanent deletion conflicts open a shared queue. Successful deletions and Recycle Bin operations leave the queue closed.
 
+LockLens checks the Explorer operation, so Shift + Delete, a permanent delete menu command or a direct deletion that bypasses the Recycle Bin can all work if the same supported dialog appears. Visible background operations remain monitored even during long deletes. Drives without a Recycle Bin, oversized items, virtual folders and remote paths depend on the actual dialog and the availability of a verifiable selection. Emptying the Recycle Bin is unsupported.
+
 1. Check individual items, select all or clear the selection. A single initial target is checked by default. Later arrivals are added unchecked.
-2. Select a name to inspect its full path and choose the processes to end. Save your work. A process can be shared with unchecked files.
+2. Select a name and open **Usage details** to review paths and processes. A single eligible process is preselected only when a conflict is detected. Save your work. A process can be shared with unchecked files.
 3. Review the exact paths and processes before confirming.
 
 | Action | Result |
@@ -85,11 +93,14 @@ Local NTFS is the primary test target. LockLens queries native file information 
 .\LockLens.exe --open
 .\LockLens.exe --tray
 .\LockLens.exe "C:\Example\notes.txt"
+.\LockLens.exe --review-delete "C:\Example\Project" "C:\Example\notes.txt"
 .\LockLens.exe --en --open
 .\LockLens.exe --dark --open
 ```
 
 You can also use `--zh` or `--light`. By default, the inspector follows your Windows app theme.
+
+`--review-delete` opens an interactive review for one or more full paths. Wildcards, drive roots and share roots are rejected. Deletion requires checking targets and confirming in the UI. There is no silent delete mode.
 
 ## Build and release
 

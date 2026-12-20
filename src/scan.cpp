@@ -145,6 +145,8 @@ void scan(Job& job) {
         ids.erase(std::remove(ids.begin(), ids.end(), GetCurrentProcessId()), ids.end());
         if (ids.empty()) return;
         bool conflict = conflictOn(path);
+        result.usage.push_back({path,ids,conflict});
+        if (conflict) ++result.conflicts;
         for (auto pid : ids) {
             auto& owner = owners[pid];
             if (!owner.hits) {
@@ -156,11 +158,7 @@ void scan(Job& job) {
                     owner.allowed = canClose(h.h, owner.image);
                 }
             }
-            const auto preferred = [&](const wstring& value) {
-                return !job.preferredItem.empty() && !_wcsicmp(leaf(value).c_str(),job.preferredItem.c_str());
-            };
-            if (!owner.hits || (!preferred(owner.example) &&
-                (preferred(path) || (conflict && !owner.conflict)))) owner.example = path;
+            if (!owner.hits || (conflict && !owner.conflict)) owner.example = path;
             owner.conflict |= conflict;
             ++owner.hits;
         }

@@ -14,7 +14,9 @@ bool inUseTitle(HWND h) {
     GetWindowTextW(h, title, _countof(title));
     for (auto expected : {L"文件正在使用", L"文件夹正在使用", L"正在使用文件", L"正在使用文件夹",
             L"文件使用中", L"文件夹使用中", L"檔案正在使用中", L"資料夾正在使用中",
-            L"File In Use", L"Folder In Use", L"Files In Use", L"File Is In Use"})
+            L"正在使用檔案", L"正在使用資料夾", L"檔案使用中", L"資料夾使用中",
+            L"File In Use", L"Folder In Use", L"Files In Use", L"File Is In Use",
+            L"Folder Is In Use", L"Folders In Use", L"Item In Use", L"Items In Use"})
         if (!_wcsicmp(title, expected)) return true;
     return false;
 }
@@ -54,12 +56,27 @@ bool begins(const wstring& s, const wchar_t* prefix) {
     return !_wcsnicmp(s.c_str(),prefix,wcslen(prefix));
 }
 bool numbered(const wstring& text, size_t i, bool english) {
+    while (i<text.size() && text[i]==L' ') ++i;
     if (i>=text.size() || !iswdigit(text[i])) return false;
-    while (i<text.size() && (iswdigit(text[i]) || text[i]==L',' || text[i]==L'.')) ++i;
-    const auto rest=text.substr(i);
-    if (english) return begins(rest,L" item");
-    for (wstring unit : {L" 个项目",L" 個項目",L" 个文件",L" 個檔案"}) {
-        if (rest==unit || begins(rest,(unit+L" - ").c_str())) return true;
+    while (i<text.size() && iswdigit(text[i])) ++i;
+    while (i<text.size() && (text[i]==L',' || text[i]==L'.')) {
+        ++i;
+        for (int digit=0;digit<3;++digit,++i) if (i>=text.size() || !iswdigit(text[i])) return false;
+        if (i<text.size() && iswdigit(text[i])) return false;
+    }
+    if (english && (i>=text.size() || text[i]!=L' ')) return false;
+    auto rest=text.substr(i);
+    if (english) {
+        for (wstring unit:{L" item",L" items",L" file",L" files",L" folder",L" folders"}) {
+            if (!begins(rest,unit.c_str())) continue;
+            auto suffix=rest.substr(unit.size());
+            if (suffix.empty() || begins(suffix,L" - ") || begins(suffix,L" from ")) return true;
+        }
+        return false;
+    }
+    rest.erase(std::remove(rest.begin(),rest.end(),L' '),rest.end());
+    for (wstring unit : {L"个项目",L"個項目",L"个文件",L"個檔案",L"个文件夹",L"個資料夾"}) {
+        if (rest==unit || begins(rest,(unit+L"-").c_str())) return true;
     }
     return false;
 }
@@ -71,13 +88,15 @@ bool DeleteTask::permanent(const wstring& text) {
     auto s = normalized(text);
     if (begins(s,L"Deleting ")) return numbered(s,9,true);
     if (begins(s,L"Permanently deleting ")) return numbered(s,21,true);
-    for (auto verb : {L"删除 ",L"刪除 "}) {
+    for (auto verb : {L"删除",L"刪除",L"永久删除",L"永久刪除"}) {
         wstring prefix = wstring(L"正在")+verb;
         if (begins(s,prefix.c_str()) && numbered(s,prefix.size(),false)) return true;
         if (!begins(s,L"正在从 ") && !begins(s,L"正在從 ")) continue;
-        wstring delim=wstring(L" 中")+verb;
-        auto pos=s.rfind(delim);
-        if (pos!=wstring::npos && numbered(s,pos+delim.size(),false)) return true;
+        for (auto prefixWord:{L" 中",L" "}) {
+            wstring delim=wstring(prefixWord)+verb;
+            auto pos=s.rfind(delim);
+            if (pos!=wstring::npos && numbered(s,pos+delim.size(),false)) return true;
+        }
     }
     return false;
 }
@@ -173,10 +192,11 @@ bool DeleteTask::accepts(const Target& target) const {
     if (parent.size()==2 && parent.back()==L':') parent+=L'\\';
     wstring source;
     if (begins(s,L"正在从 ") || begins(s,L"正在從 ")) {
-        auto end=s.rfind(L" 中");
+        auto end=s.rfind(L' ',s.find_last_of(L'除'));
         if (end!=wstring::npos && end>4) source=s.substr(4,end-4);
     } else {
         auto pos=s.find(L" from ");
+        if (pos==wstring::npos) pos=s.find(L" From ");
         if (pos!=wstring::npos) {
             auto start=pos+6;
             auto end=s.find(L" - ",start);
@@ -231,6 +251,16 @@ bool DeleteTask::cancel() {
 bool Target::capture(const wstring& candidate) {
     if (candidate.size()<=3 || !path.empty() || candidate!=fullPath(candidate) ||
         candidate.compare(0,4,L"\\\\.\\")==0 || candidate.compare(0,4,L"\\\\?\\")==0) return false;
+    // Exclude device names, alternate streams, wildcard patterns and share roots.
+    bool unc=candidate.compare(0,2,L"\\\\")==0;
+    if (candidate.find_first_of(L"*?:",unc?0:2)!=wstring::npos ||
+        (!unc && (!iswalpha(candidate[0]) || candidate[1]!=L':' || candidate[2]!=L'\\'))) return false;
+    if (unc) {
+        auto host=candidate.find(L'\\',2);
+        if (host==wstring::npos || host==2) return false;
+        auto share=candidate.find(L'\\',host+1);
+        if (share==wstring::npos || share==host+1 || share+1>=candidate.size()) return false;
+    }
     auto attr=GetFileAttributesW(candidate.c_str());
     if (attr==INVALID_FILE_ATTRIBUTES || (attr&FILE_ATTRIBUTE_REPARSE_POINT) ||
         !readId(candidate,identity)) return false;
@@ -271,7 +301,7 @@ bool Target::erase() const {
         BOOL aborted=TRUE;
         if (FAILED(SHCreateItemFromParsingName(path.c_str(),nullptr,IID_PPV_ARGS(&item))) ||
             FAILED(CoCreateInstance(CLSID_FileOperation,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&operation))) ||
-            FAILED(operation->SetOperationFlags(FOF_NO_UI|FOFX_EARLYFAILURE)) ||
+            FAILED(operation->SetOperationFlags(FOF_NO_UI|FOFX_EARLYFAILURE|FOF_NO_CONNECTED_ELEMENTS)) ||
             FAILED(operation->DeleteItem(item.Get(),nullptr)) || !unchanged() ||
             FAILED(operation->PerformOperations()) ||
             FAILED(operation->GetAnyOperationsAborted(&aborted)) || aborted) return false;

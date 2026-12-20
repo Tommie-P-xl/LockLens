@@ -53,6 +53,7 @@ void details() {
 
 void reset() {
     KillTimer(panel, 2);
+    enable(ID_USAGE,false);
     results = {};
     ListView_DeleteAllItems(list);
     emptyState(tr(L"将文件或文件夹拖到这里", L"Drop one file or folder here"));
@@ -74,8 +75,10 @@ void showResults() {
         return;
     }
     const auto size = results.owners.size();
+    enable(ID_USAGE,!results.usage.empty());
     wstring summary = !size ? tr(L"未检测到占用", L"No users detected") :
-        (chinese ? L"发现 " + std::to_wstring(size) + L" 个相关进程" : L"Processes using this path: " + std::to_wstring(size));
+        std::to_wstring(size)+tr(L" 个进程  ·  删除冲突 ",L" processes  ·  Conflicts ")+
+        std::to_wstring(results.conflicts)+L" / "+std::to_wstring(results.usage.size());
     if (results.skipped) summary = tr(L"检测不完整，跳过项目或目录树 ", L"Partial scan, items or trees skipped: ") +
         std::to_wstring(results.skipped) + L"   ·   " + summary;
     label(ID_INFO, summary);
@@ -180,6 +183,7 @@ void init(HWND hwnd, const wstring& path) {
     label(ID_FILE, tr(L"文件", L"File"));
     label(ID_DIR, tr(L"文件夹", L"Folder"));
     label(ID_SCAN, tr(L"检测", L"Scan"));
+    label(ID_USAGE,tr(L"占用明细",L"Usage details"));
     label(ID_CLOSE, tr(L"正常关闭", L"Close app"));
     label(ID_FORCE, tr(L"强制结束", L"Force quit"));
     ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
@@ -271,6 +275,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT msg, WPARAM w, LPARAM l) {
             break;
         case ID_FILE: browse(false); break;
         case ID_DIR: browse(true); break;
+        case ID_USAGE: if (!active) showUsage(panel,results); break;
         case ID_CLOSE: action(false); break;
         case ID_FORCE: action(true); break;
         case IDOK:
@@ -309,9 +314,14 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE, PWSTR, int) {
         themeOverride = !wcscmp(args[first++], L"--dark");
     wstring arg = argc > first ? args[first] : L"";
     bool operation=arg==L"--operation" && argc==first+3;
+    bool review=arg==L"--review-delete" || arg==L"--review-selection";
+    vector<wstring> targets;
+    if (arg==L"--review-delete") {
+        for (int i=first+1;i<argc;++i) targets.emplace_back(args[i]);
+    }
     HWND source=operation ? (HWND)_wcstoui64(args[first+1],nullptr,10) : nullptr;
     HWND explorer = operation ? (HWND)_wcstoui64(args[first+2],nullptr,10) :
-        arg == L"--selection" && argc > first+1 ?
+        (arg == L"--selection" || arg==L"--review-selection") && argc > first+1 ?
         reinterpret_cast<HWND>(_wcstoui64(args[first+1], nullptr, 10)) : nullptr;
     bool multiple = argc>first+1 && arg!=L"--selection";
     LocalFree(args);
@@ -323,8 +333,9 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE, PWSTR, int) {
     INITCOMMONCONTROLSEX initControls{sizeof(initControls), ICC_LISTVIEW_CLASSES};
     InitCommonControlsEx(&initControls);
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    if (operation) {
-        int code=runQueue(source,explorer);
+    if (operation || review) {
+        if (arg==L"--review-selection") targets=selectedPaths(explorer);
+        int code=operation ? runQueue(source,explorer) : reviewDeletion(targets);
         if (SUCCEEDED(hr)) CoUninitialize();
         return code;
     }
