@@ -61,6 +61,35 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(!DeleteTask::permanent(L"正在复制 10 个项目"));
     CHECK(!DeleteTask::permanent(L"File In Use"));
     wstring key = L"LockLensTest-" + std::to_wstring(GetCurrentProcessId());
+    CHECK(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)));
+    struct Uninit { ~Uninit(){ CoUninitialize(); } } uninit;
+    struct Location { const KNOWNFOLDERID* id; const wchar_t *en,*zh,*tw; };
+    const Location folders[]={
+        {&FOLDERID_Desktop,L"Desktop",L"桌面",L"桌面"},
+        {&FOLDERID_Downloads,L"Downloads",L"下载",L"下載"},
+        {&FOLDERID_Documents,L"Documents",L"文档",L"文件"},
+        {&FOLDERID_Pictures,L"Pictures",L"图片",L"圖片"},
+        {&FOLDERID_Music,L"Music",L"音乐",L"音樂"},
+        {&FOLDERID_Videos,L"Videos",L"视频",L"影片"}
+    };
+    for (const auto& location:folders) {
+        PWSTR root=nullptr;
+        CHECK(SUCCEEDED(SHGetKnownFolderPath(*location.id,KF_FLAG_DONT_VERIFY,nullptr,&root)) && root);
+        // Compare paths only. Never create files in a user's special folders.
+        Target example;
+        example.path=(fs::path(root)/key).wstring();
+        CoTaskMemFree(root);
+        DeleteTask task;
+        task.original.summary=wstring(L"正在从 ")+location.zh+L" 中删除 6 个项目 - 已中断 - 已完成 0%";
+        CHECK(task.accepts(example));
+        task.original.summary=wstring(L"正在從 ")+location.tw+L" 中刪除 6 個項目";
+        CHECK(task.accepts(example));
+        task.original.summary=wstring(L"Deleting 6 items from ")+location.en+L" - Interrupted";
+        CHECK(task.accepts(example));
+        task.original.summary=L"正在从 不同来源 中删除 6 个项目";
+        CHECK(!task.accepts(example));
+    }
+    puts("PASS: localized known folders, including current redirected paths.");
     DWORD session;
     CHECK(ProcessIdToSessionId(GetCurrentProcessId(), &session));
     fs::path base = fs::temp_directory_path() / key;
@@ -83,6 +112,35 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(checked.capture(file.wstring()) && parent.capture(dir.wstring()));
     CHECK(!unrelated.accepts(checked));
     CHECK(original.accepts(checked) && folder.accepts(parent));
+    auto normal=original.resolve({checked.path});
+    CHECK(normal.verified() && normal.targets.size()==1);
+    auto wrongSource=unrelated.resolve({checked.path});
+    CHECK(!wrongSource.verified() && wrongSource.issue==PathIssue::Source &&
+        wrongSource.targets.size()==1 && wrongSource.targets[0].path==checked.path);
+    // Even if the observed name matches after scanning, a bad source stays read-only.
+    wrongSource.matched=true;
+    CHECK(!wrongSource.verified());
+    auto missing=original.resolve({});
+    CHECK(!missing.verified() && missing.issue==PathIssue::MissingSelection && missing.targets.empty());
+    auto excess=original.resolve({checked.path,checked.path});
+    CHECK(!excess.verified() && excess.issue==PathIssue::Count);
+    auto nestedTarget=folder.resolve({parent.path});
+    CHECK(!nestedTarget.verified() && nestedTarget.issue==PathIssue::None && nestedTarget.targets.size()==1);
+    DeleteTask otherName=original;
+    otherName.original.item=L"different.txt";
+    auto different=otherName.resolve({checked.path});
+    CHECK(!different.verified() && different.targets.empty() && different.issue==PathIssue::Name);
+    Target fake;
+    fake.path=(base/L"Desktop"/key).wstring();
+    DeleteTask desktop;
+    desktop.original.summary=L"正在从 桌面 中删除 6 个项目 - 已中断 - 已完成 0%";
+    CHECK(!desktop.accepts(fake));
+    for (auto invalidItem:{L"..",L".",L"folder\\file",L"../file",L"*.txt",L"C:\\",L"file:stream"}) {
+        desktop.original.item=invalidItem;
+        auto unsafe=desktop.resolve({});
+        CHECK(!unsafe.verified() && unsafe.targets.empty());
+    }
+    puts("PASS: missing selection, mismatched paths, nested match, read-only results and invalid hints.");
     DeleteTask variant;
     variant.original.summary=L"正在从 测试 space 中永久删除 2 个项目 - 已中断";
     CHECK(variant.accepts(checked) && variant.itemCount()==2);

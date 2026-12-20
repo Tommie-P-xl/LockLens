@@ -11,6 +11,8 @@ constexpr UINT drainPending=WM_APP+61;
 constexpr wchar_t queueTitle[]=L"LockLens · Explorer";
 struct Batch {
     DeleteTask task;
+    HWND explorer=nullptr;
+    PathIssue issue=PathIssue::None;
     bool verified=false;
 };
 struct Work {
@@ -52,9 +54,21 @@ void insert(HWND table,int index,wstring value) {
     ListView_InsertItem(table,&item);
 }
 bool eligible(const Entry& entry) {
-    if (!entry->ready || entry->target.path.empty() || !entry->batch->verified) return false;
+    if (!entry->ready || !entry->target.identified || entry->batch->issue!=PathIssue::None ||
+        !entry->batch->verified) return false;
     const auto& result=entry->work->job.result;
     return !result.error && !result.skipped;
+}
+const wchar_t* reason(PathIssue issue) {
+    switch (issue) {
+    case PathIssue::MissingSelection: return tr(L"未读取到原选中项",L"Original selection unavailable");
+    case PathIssue::Source: return tr(L"选中路径与删除来源不符或来源未知",L"Source folder unknown or different");
+    case PathIssue::Identity: return tr(L"无法读取文件标识",L"File identity unavailable");
+    case PathIssue::Count: return tr(L"选中数量超过删除任务数量",L"Too many selected items");
+    case PathIssue::Ambiguous: return tr(L"多个位置有同名项目，无法确定目标",L"Multiple matching paths");
+    case PathIssue::Unavailable: return tr(L"项目已移动、不可访问或为链接",L"Item missing, inaccessible or a link");
+    default: return tr(L"占用项目与原任务名称不符",L"Blocked name could not be matched");
+    }
 }
 void actions() {
     size_t checked=0, selectedOwners=0;
@@ -82,12 +96,12 @@ void updateRow(int index) {
     auto& entry=rows[index];
     auto& path=entry->target.path;
     wstring state,summary;
-    if (path.empty()) state=tr(L"仅可取消",L"Cancel only");
+    if (path.empty()) state=tr(L"路径未知",L"Unknown path");
     else if (!entry->ready) state=tr(L"检测中 ",L"Scan ")+number(entry->work->job.count.load());
     else {
         auto& result=entry->work->job.result;
         if (!entry->error.empty()) state=entry->error;
-        else if (!eligible(entry)) state=tr(L"无法核验",L"Unverified");
+        else if (!eligible(entry)) state=tr(L"仅供查看",L"View only");
         else if (result.owners.empty()) state=tr(L"未见占用",L"No lock");
         else if (result.conflicts) state=tr(L"删除冲突 ",L"Conflicts ")+number(result.conflicts);
         else state=tr(L"正在使用",L"In use");
@@ -103,19 +117,31 @@ void details() {
     syncing=true;
     ListView_DeleteAllItems(processes);
     enable(ID_USAGE,false);
+    label(ID_USAGE,tr(L"占用明细",L"Usage details"));
     if (focused<0 || focused>=static_cast<int>(rows.size())) {
         label(ID_SELECTED,L"");
         label(ID_IMAGE,tr(L"选择一行查看占用进程",L"Select a row to inspect processes"));
     } else {
         auto& row=rows[focused];
         label(ID_SELECTED,row->target.path.empty()?row->batch->task.original.summary:row->target.path);
-        label(ID_IMAGE,tr(L"占用进程   ·   勾选要结束的进程",L"Processes   ·   Check the ones to end"));
+        auto issue=row->batch->issue;
+        label(ID_IMAGE,tr(L"正在检测占用…",L"Scanning for open files…"));
+        if (row->target.path.empty()) {
+            label(ID_IMAGE,wstring(reason(issue))+tr(L"。请重新选中原项目后刷新。",L". Reselect the target and rescan."));
+        } else if (issue!=PathIssue::None) {
+            label(ID_IMAGE,wstring(reason(issue))+tr(L"。正在只读检测候选路径…",L". Checking candidate only…"));
+        }
         if (row->ready) {
             auto& result=row->work->job.result;
             auto& owners=result.owners;
             enable(ID_USAGE,!result.error && !result.usage.empty());
-            if (result.skipped) label(ID_IMAGE,tr(L"检测不完整，跳过项目或目录树 ",L"Partial scan. Skipped items or trees ")+number(result.skipped));
-            else if (!eligible(row)) label(ID_IMAGE,tr(L"目标或扫描结果无法核验，请取消后重试。",L"Cannot verify this target. Cancel and try again."));
+            if (result.error==ERROR_FILE_INVALID) label(ID_IMAGE,tr(L"文件已被移动或替换。请重新检查原路径。",L"Target moved or replaced. Check the original path."));
+            else if (result.error) label(ID_IMAGE,tr(L"无法检查路径，系统错误 ",L"Cannot inspect path. Windows error ")+number(result.error));
+            else if (issue!=PathIssue::None) label(ID_IMAGE,wstring(reason(issue))+(owners.empty()?
+                tr(L"。候选路径未查到进程。",L". No process found on candidate."):
+                tr(L"。以下是候选路径的只读结果。",L". Candidate only. View only.")));
+            else if (result.skipped) label(ID_IMAGE,tr(L"仅供查看，跳过项目或目录树 ",L"View only. Skipped items or trees ")+number(result.skipped));
+            else if (!eligible(row)) label(ID_IMAGE,reason(PathIssue::Name));
             else if (owners.empty()) label(ID_IMAGE,tr(L"未检测到占用进程",L"No process detected"));
             else label(ID_IMAGE,tr(L"删除冲突 ",L"Conflicts ")+number(result.conflicts)+L" / "+number(result.usage.size())+
                 tr(L" 项  ·  勾选要结束的进程",L" items in use  ·  Check processes to end"));
@@ -125,6 +151,14 @@ void details() {
                 setCell(processes,i,1,o.allowed?o.image:tr(L"受保护 · 仅供查看",L"Protected · View only"));
                 ListView_SetCheckState(processes,i,row->chosen[i]);
             }
+        }
+        const auto& description=row->batch->task.original.description;
+        if (!description.empty() && (row->target.path.empty() ||
+            (row->ready && !eligible(row) && row->work->job.result.owners.empty()))) {
+            label(ID_USAGE,tr(L"系统提示",L"Explorer info"));
+            enable(ID_USAGE,true);
+            insert(processes,0,tr(L"资源管理器提示",L"Explorer message"));
+            setCell(processes,0,1,description.substr(0,description.find_first_of(L"\r\n")));
         }
     }
     syncing=false;
@@ -179,17 +213,17 @@ void pollResults() {
         row->ready=true;
         changed=true;
         auto& job=row->work->job;
-        if (!row->target.unchanged()) job.result.error=ERROR_FILE_INVALID;
+        if (row->target.identified && !row->target.unchanged()) job.result.error=ERROR_FILE_INVALID;
         // Explorer can stop at any descendant, including the second file
         // held by the same process. Never match just the owner's example.
-        if (!row->batch->verified && !job.result.error) {
+        if (row->batch->issue==PathIssue::None && !row->batch->verified && !job.result.error) {
             for (auto& use:job.result.usage) if (row->batch->task.matches(use.path)) {
                 row->batch->verified=true;
                 break;
             }
         }
         for (auto& o:job.result.owners) {
-            row->chosen.push_back(job.result.owners.size()==1 && o.allowed && o.conflict);
+            row->chosen.push_back(eligible(row) && job.result.owners.size()==1 && o.allowed && o.conflict);
         }
     }
     if (!waiting) KillTimer(panel,1);
@@ -216,23 +250,17 @@ bool append(HWND dialog,HWND explorer) {
                 t.original.summary==task.original.summary) { known=true; break; }
         }
         if (known) continue;
-        Entries members;
-        bool hasFolder=false;
-        for (auto& path:selection) {
+        auto resolved=task.resolve(selection);
+        group->explorer=explorer;
+        group->issue=resolved.issue;
+        group->verified=resolved.verified();
+        if (resolved.targets.empty()) resolved.targets.emplace_back();
+        for (auto& target:resolved.targets) {
             auto row=std::make_shared<Row>();
             row->batch=group;
-            if (!row->target.capture(path) || !task.accepts(row->target)) continue;
-            if (task.matches(path)) group->verified=true;
-            hasFolder|=row->target.folder;
-            members.push_back(row);
+            row->target=std::move(target);
+            rows.push_back(row);
         }
-        if (members.size()>task.itemCount() || (!group->verified && !hasFolder)) members.clear();
-        if (members.empty()) {
-            auto row=std::make_shared<Row>();
-            row->batch=group;
-            members.push_back(row);
-        }
-        rows.insert(rows.end(),members.begin(),members.end());
     }
     if (before==rows.size()) return false;
     if (!before && rows.size()==1) rows.front()->checked=true;
@@ -439,7 +467,8 @@ void drawRow(HWND table,NMLVCUSTOMDRAW& paint) {
     int mid=(r.top+r.bottom)/2;
     RECT box{ui::px(3),mid-ui::px(7),ui::px(18),mid+ui::px(8)};
     auto bg=checked?c.accent:c.card;
-    ui::rounded(dc,box,bg,checked?bg:c.muted,6);
+    if (table==items || (focused>=0 && focused<static_cast<int>(rows.size()) && eligible(rows[focused])))
+        ui::rounded(dc,box,bg,checked?bg:c.muted,6);
     if (checked) {
         auto pen=CreatePen(PS_SOLID,ui::px(2),c.onAccent);
         auto old=SelectObject(dc,pen);
@@ -528,14 +557,14 @@ void changed(const NMLISTVIEW& change) {
             ListView_SetItemState(items,i,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
     } else if (table==processes && focused>=0) {
         auto& row=rows[focused];
-        if (!row->ready || i>=static_cast<int>(row->chosen.size())) return;
-        if (checked && !row->work->job.result.owners[i].allowed) {
+        if (checked && (!eligible(row) || i>=static_cast<int>(row->chosen.size()) ||
+                        !row->work->job.result.owners[i].allowed)) {
             syncing=true;
             ListView_SetCheckState(table,i,FALSE);
             syncing=false;
             return;
         }
-        row->chosen[i]=checked;
+        if (i<static_cast<int>(row->chosen.size())) row->chosen[i]=checked;
     }
     actions();
 }
@@ -606,15 +635,32 @@ INT_PTR CALLBACK queueProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         int id=LOWORD(w);
         if (id==IDCANCEL) { PostMessageW(h,WM_CLOSE,0,0); return TRUE; }
         if (!IsWindowEnabled(GetDlgItem(h,id))) return TRUE;
-        if (id==ID_USAGE && focused>=0 && rows[focused]->ready) {
+        if (id==ID_USAGE && focused>=0) {
             busy=true;
-            showUsage(panel,rows[focused]->work->job.result);
+            auto& row=rows[focused];
+            if (row->ready && !row->work->job.result.owners.empty()) showUsage(panel,row->work->job.result);
+            else {
+                auto& original=row->batch->task.original;
+                Review r{tr(L"资源管理器提示",L"Explorer message"),
+                    tr(L"以下为系统原文，未核验进程身份。",L"Original message. Process identity is unverified."),
+                    original.item+L"\r\n\r\n"+original.description,L""};
+                DialogBoxParamW(instance,MAKEINTRESOURCEW(ID_CONFIRM),h,reviewProc,(LPARAM)&r);
+            }
             busy=false;
             PostMessageW(h,drainPending,0,0);
         }
         if (id==ID_ALL || id==ID_NONE) checkAll(id==ID_ALL);
         if (id==ID_SCAN) {
-            for (auto& r:rows) r->error.clear();
+            for (auto& r:rows) {
+                r->error.clear();
+                // A later selection can supply a viewing hint, never authority
+                // to delete an item that wasn't verified on arrival.
+                if (!r->target.path.empty()) continue;
+                auto& group=*r->batch;
+                auto result=group.task.resolve(selectedPaths(group.explorer));
+                if (result.targets.size()==1) r->target=std::move(result.targets.front());
+                if (result.issue!=PathIssue::None) group.issue=result.issue;
+            }
             scanEntries(rows);
             rebuild(focused);
         }

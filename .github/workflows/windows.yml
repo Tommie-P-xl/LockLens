@@ -57,17 +57,17 @@ jobs:
 
           下载 **LockLens.exe** 即可使用。把文件或文件夹拖到 EXE 上检测。双击启动托盘后，在资源管理器中选中一项，按 **Ctrl + Alt + F10**。
 
-          **文件夹占用明细**　第一次遇到占用并核验原文件夹后，递归检查剩余内容。点「占用明细」按路径查看冲突和进程，无需逐个跳过。
+          **修复特殊目录识别**　桌面、下载、文档、图片等特殊目录按 Windows 当前实际位置匹配中英文显示名。修复部分桌面删除任务只显示「仅可取消」、无法查看进程的问题。
 
-          **更多删除入口**　识别可核实的资源管理器永久删除操作，持续关注长时间运行的后台操作。还可以右击托盘选择「永久删除前检查所选项…」，或通过 `--review-delete` 传入完整路径。命令行和第三方程序的删除不会被自动拦截。
+          **只读结果**　原路径无法核验时显示原因。找到候选项时仍可查看进程、PID 和占用明细。没有可用路径时可查看资源管理器提供的原始提示。
 
-          **界面**　主窗口、队列、明细和确认窗口的垂直滚动条跟随浅色和深色主题。
+          **刷新补查**　重新选中原项目后可点「刷新」尝试检测。补查的路径仅供查看，不能据此结束进程或删除文件。
 
           请先保存工作。部分选择会停止原批次，未选项目保留在队列里。永久删除文件夹包括其内容，已删除的项目无法恢复。
 
           **Quick start** — Download **LockLens.exe** and drop a file or folder onto it. Double-click for silent tray mode. Select one Explorer item and press **Ctrl + Alt + F10**.
 
-          Review individual paths in **Usage details** after the first verified folder conflict. Long-running Explorer operations remain monitored. Use **Review selection before deleting…** or `--review-delete` for an interactive preflight. Scrollbars follow the system theme. Save your work before ending processes. Deleting a folder includes all its contents.
+          Fixes localized and redirected known folders, including Desktop and Downloads. Unverified targets now show a reason and read-only usage details or the original Explorer message when available. Reselect and rescan to look up missing paths. Recovered candidates stay read-only.
 
           The Windows ZIP includes the executable, license and documentation. The executable is unsigned. See **SHA256SUMS.txt** for checksums.
           NOTES

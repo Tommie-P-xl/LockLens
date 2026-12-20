@@ -60,8 +60,8 @@ BEGIN
     PUSHBUTTON "", ID_FORCE, 261, 187, 117, 24, BS_OWNERDRAW
 END
 1 VERSIONINFO
-FILEVERSION 1,2,0,0
-PRODUCTVERSION 1,2,0,0
+FILEVERSION 1,2,1,0
+PRODUCTVERSION 1,2,1,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -71,8 +71,8 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "LockLens - File usage inspector"
             VALUE "ProductName", "LockLens"
-            VALUE "FileVersion", "1.2.0"
-            VALUE "ProductVersion", "1.2.0"
+            VALUE "FileVersion", "1.2.1"
+            VALUE "ProductVersion", "1.2.1"
             VALUE "LegalCopyright", "Copyright (c) 2026 LockLens contributors"
         END
     END

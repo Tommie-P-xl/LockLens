@@ -1,5 +1,6 @@
 #include "deletion.h"
 #include <cwctype>
+#include <knownfolders.h>
 
 bool isExplorerProcess(DWORD pid) {
     wchar_t windows[MAX_PATH];
@@ -51,6 +52,47 @@ bool sameName(const wstring& path, const wstring& shown) {
     SHFILEINFOW info{};
     return SHGetFileInfoW(path.c_str(),0,&info,sizeof(info),SHGFI_DISPLAYNAME) &&
         !_wcsicmp(normalized(info.szDisplayName).c_str(),shown.c_str());
+}
+
+// Aliases describe known folders, never arbitrary directories with a similar
+// leaf name. Resolve current (possibly redirected) locations without creating them.
+struct KnownSource {
+    const KNOWNFOLDERID* id;
+    const wchar_t* names[7];
+};
+const KnownSource sources[]={
+    {&FOLDERID_Desktop,{L"Desktop",L"桌面"}},
+    {&FOLDERID_PublicDesktop,{L"Desktop",L"桌面",L"Public Desktop",L"公用桌面",L"公共桌面"}},
+    {&FOLDERID_Downloads,{L"Downloads",L"下载",L"下載"}},
+    {&FOLDERID_Documents,{L"Documents",L"My Documents",L"文档",L"文件",L"我的文档",L"我的文件"}},
+    {&FOLDERID_Pictures,{L"Pictures",L"My Pictures",L"图片",L"圖片",L"我的图片",L"我的圖片"}},
+    {&FOLDERID_Music,{L"Music",L"My Music",L"音乐",L"音樂",L"我的音乐",L"我的音樂"}},
+    {&FOLDERID_Videos,{L"Videos",L"My Videos",L"视频",L"影片",L"我的视频",L"我的影片"}},
+    {&FOLDERID_Favorites,{L"Favorites",L"收藏夹",L"我的最愛"}},
+    {&FOLDERID_Screenshots,{L"Screenshots",L"屏幕截图",L"螢幕擷取畫面"}},
+    {&FOLDERID_PublicDownloads,{L"Public Downloads",L"公用下载",L"公用下載"}},
+    {&FOLDERID_PublicDocuments,{L"Public Documents",L"公用文档",L"公用文件"}},
+    {&FOLDERID_PublicPictures,{L"Public Pictures",L"公用图片",L"公用圖片"}},
+    {&FOLDERID_PublicMusic,{L"Public Music",L"公用音乐",L"公用音樂"}},
+    {&FOLDERID_PublicVideos,{L"Public Videos",L"公用视频",L"公用影片"}}
+};
+vector<wstring> knownPaths(const wstring& shown) {
+    vector<wstring> paths;
+    for (const auto& source:sources) {
+        for (auto name:source.names) {
+            if (!name) break;
+            if (_wcsicmp(name,shown.c_str())) continue;
+            PWSTR path=nullptr;
+            if (SUCCEEDED(SHGetKnownFolderPath(*source.id,KF_FLAG_DONT_VERIFY,nullptr,&path)) && path) {
+                auto resolved=fullPath(path);
+                if (!resolved.empty() && std::find(paths.begin(),paths.end(),resolved)==paths.end())
+                    paths.push_back(resolved);
+            }
+            CoTaskMemFree(path);
+            break;
+        }
+    }
+    return paths;
 }
 bool begins(const wstring& s, const wchar_t* prefix) {
     return !_wcsnicmp(s.c_str(),prefix,wcslen(prefix));
@@ -146,6 +188,8 @@ bool DeleteTask::read(Buttons& view) {
             if (view.name) return false;
             view.name=node;
             view.item=property(node.Get(),UIA_NamePropertyId);
+        } else if (id==L"eltInterruptDescription") {
+            view.description=property(node.Get(),UIA_NamePropertyId);
         } else if (id==L"eltInterruptRetryBtn") {
             if (view.retry) return false;
             view.retry=node;
@@ -184,16 +228,11 @@ size_t DeleteTask::itemCount() const {
     return _wcstoui64(digits.c_str(),nullptr,10);
 }
 
-bool DeleteTask::accepts(const Target& target) const {
-    const auto& candidate=target.path;
-    // Validate the source folder whenever Explorer names one.
+wstring DeleteTask::sourceName() const {
     const auto& s = original.summary;
-    wstring parent=candidate.substr(0,candidate.find_last_of(L"\\/"));
-    if (parent.size()==2 && parent.back()==L':') parent+=L'\\';
-    wstring source;
     if (begins(s,L"正在从 ") || begins(s,L"正在從 ")) {
         auto end=s.rfind(L' ',s.find_last_of(L'除'));
-        if (end!=wstring::npos && end>4) source=s.substr(4,end-4);
+        if (end!=wstring::npos && end>4) return s.substr(4,end-4);
     } else {
         auto pos=s.find(L" from ");
         if (pos==wstring::npos) pos=s.find(L" From ");
@@ -201,13 +240,83 @@ bool DeleteTask::accepts(const Target& target) const {
             auto start=pos+6;
             auto end=s.find(L" - ",start);
             while (end!=wstring::npos) {
-                if (sameName(parent,s.substr(start,end-start))) return true;
+                auto suffix=s.substr(end+3);
+                if (begins(suffix,L"Interrupted") || begins(suffix,L"Paused") ||
+                    (!suffix.empty() && iswdigit(suffix[0]) && suffix.find(L'%')!=wstring::npos))
+                    return s.substr(start,end-start);
                 end=s.find(L" - ",end+3);
             }
-            source=s.substr(start);
+            return s.substr(start);
         }
     }
-    return !source.empty() && sameName(parent,source);
+    return {};
+}
+
+bool DeleteTask::accepts(const Target& target) const {
+    auto source=sourceName();
+    if (source.empty()) return false;
+    wstring parent=target.path.substr(0,target.path.find_last_of(L"\\/"));
+    if (parent.size()==2 && parent.back()==L':') parent+=L'\\';
+    if (sameName(parent,source)) return true;
+    for (const auto& known:knownPaths(source))
+        if (!_wcsicmp(parent.c_str(),known.c_str())) return true;
+    return false;
+}
+
+Resolution DeleteTask::resolve(const vector<wstring>& selection) const {
+    Resolution result;
+    bool folder=false;
+    for (const auto& path:selection) {
+        Target target;
+        if (!target.inspect(path)) {
+            result.issue=PathIssue::Unavailable;
+            continue;
+        }
+        bool named=matches(path);
+        if (!accepts(target)) {
+            result.issue=PathIssue::Source;
+            if (!named) continue; // Don't crawl a different Explorer window.
+        }
+        if (!target.identified) result.issue=PathIssue::Identity;
+        result.matched|=named;
+        folder|=target.folder;
+        result.targets.push_back(std::move(target));
+    }
+    if (selection.empty()) result.issue=PathIssue::MissingSelection;
+    else if (selection.size()>itemCount()) result.issue=PathIssue::Count;
+    if (result.issue==PathIssue::None && (result.matched || folder)) return result;
+    if (result.issue==PathIssue::None) result.issue=PathIssue::Name;
+    if (result.targets.size()==1 && result.matched && result.issue!=PathIssue::Source) return result;
+
+    // If Explorer lost its selection, an exact direct child is a viewing hint
+    // only. Never search a whole known folder or accept a relative path here.
+    const auto& name=original.item;
+    if (!name.empty() && name.find_first_of(L"\\/:*?\"<>|")==wstring::npos &&
+        name.back()!=L'.' && name.back()!=L' ') {
+        vector<Target> hints;
+        for (const auto& parent:knownPaths(sourceName())) {
+            if (parent.size()<=3 || parent[1]!=L':' || GetDriveTypeW(parent.substr(0,3).c_str())!=DRIVE_FIXED)
+                continue;
+            Target hint;
+            if (hint.inspect(parent+L"\\"+name)) hints.push_back(std::move(hint));
+        }
+        if (hints.size()>1) {
+            result.targets.clear();
+            result.issue=PathIssue::Ambiguous;
+            return result;
+        }
+        if (!hints.empty()) {
+            result.targets=std::move(hints);
+            return result;
+        }
+    }
+    if (result.issue==PathIssue::Count || result.issue==PathIssue::Source) {
+        // A larger or unrelated selection isn't the original batch.
+        result.targets.erase(std::remove_if(result.targets.begin(),result.targets.end(),
+            [&](const Target& target){ return !matches(target.path); }),result.targets.end());
+    }
+    if (!result.matched && !folder) result.targets.clear();
+    return result;
 }
 
 bool DeleteTask::matches(const wstring& path) const {
@@ -248,7 +357,7 @@ bool DeleteTask::cancel() {
     return detached;
 }
 
-bool Target::capture(const wstring& candidate) {
+bool Target::inspect(const wstring& candidate) {
     if (candidate.size()<=3 || !path.empty() || candidate!=fullPath(candidate) ||
         candidate.compare(0,4,L"\\\\.\\")==0 || candidate.compare(0,4,L"\\\\?\\")==0) return false;
     // Exclude device names, alternate streams, wildcard patterns and share roots.
@@ -262,16 +371,23 @@ bool Target::capture(const wstring& candidate) {
         if (share==wstring::npos || share==host+1 || share+1>=candidate.size()) return false;
     }
     auto attr=GetFileAttributesW(candidate.c_str());
-    if (attr==INVALID_FILE_ATTRIBUTES || (attr&FILE_ATTRIBUTE_REPARSE_POINT) ||
-        !readId(candidate,identity)) return false;
+    if (attr==INVALID_FILE_ATTRIBUTES || (attr&FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    identified=readId(candidate,identity);
     folder=(attr&FILE_ATTRIBUTE_DIRECTORY)!=0;
     path=candidate;
     return true;
 }
 
+bool Target::capture(const wstring& candidate) {
+    Target verified;
+    if (!verified.inspect(candidate) || !verified.identified || !path.empty()) return false;
+    *this=std::move(verified);
+    return true;
+}
+
 bool Target::unchanged() const {
     FILE_ID_INFO now{};
-    return !path.empty() && readId(path,now) && !memcmp(&identity,&now,sizeof(now));
+    return identified && !path.empty() && readId(path,now) && !memcmp(&identity,&now,sizeof(now));
 }
 
 bool Target::overlaps(const Target& other) const {

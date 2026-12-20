@@ -49,6 +49,13 @@ LockLens checks the Explorer operation, so Shift + Delete, a permanent delete me
 
 The queue depends on recognizable Explorer dialogs and a verifiable selection. It does not intercept command-line or third-party deletion. Right-click the tray icon to see the current **Start with Windows** status.
 
+### Why are some results view-only?
+
+LockLens uses the current Windows locations of Desktop, Downloads, Documents, Pictures, Music, Videos and other known folders, including redirected folders and English, Simplified Chinese and Traditional Chinese names.
+
+- **View only** explains why the path or file identity could not be confirmed. A candidate path may still show processes, PIDs and usage details. Check the full path. A name match alone never permits process termination or deletion.
+- **Unknown path** can show the original Explorer message when available. Reselect the original target and click **Rescan** to try again. Recovered candidates remain view-only. Cancel the old task and start a new deletion to verify the original selection.
+
 ## Manual inspection
 
 1. **Check the path.** Look for the LockLens button beside supported English or Chinese Explorer dialogs. You can also open the inspector, drop an item on it or paste a path and press Enter.
@@ -64,6 +71,24 @@ The queue depends on recognizable Explorer dialogs and a verifiable selection. I
 | In use | The app has the target open but may allow deletion. Try the original operation first. |
 | Partial scan | Some items could not be checked. Review permissions or try a narrower path. |
 | Disabled actions | Select a process first. Critical processes, Explorer, other users and unverified processes are view-only. |
+
+## System resource usage
+
+**The idle tray used about 11.3 MiB of working set in a local test.** It reacts to window events without periodically scanning drives. Manual scans run in a separate process that exits when the inspector closes.
+
+| Local v1.2.1 test | Working set | Private bytes | Average CPU across the system | Observation or elapsed time |
+| --- | ---: | ---: | ---: | ---: |
+| Idle tray only | ~11.3 MiB | ~1.8–1.9 MiB | Near 0% | 60 seconds |
+| Manual scan of 500 files, inspector only | ~16.3 MiB peak | ~2.7 MiB sampled peak | ~6.2% | 13.6–14.2 seconds |
+
+<details>
+<summary>Test conditions and larger folders</summary>
+
+Windows 11 x64, 16 logical processors, local NTFS. The idle test sampled once per second with no measurable CPU time increase. Three scans of 500 small files in one folder, five held open by helper processes, were timed from inspector launch to results. Sampling was approximately every 20 ms. The inspector used roughly one logical processor. Its figures exclude the tray and helpers.
+
+Working set includes resident pages that can be shared. Private bytes measure committed private memory. Do not add the columns. In a separate 10,000-file run, the test harness stopped after 45 seconds with 1,595 items checked. That cutoff applies only to the test. Performance varies with file count, storage, system load and other applications. For large folders, try scanning a smaller subfolder first.
+
+</details>
 
 ## Tray and startup
 
