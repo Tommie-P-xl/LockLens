@@ -16,6 +16,14 @@
 #define ID_ABORT 116
 #define ID_GITHUB 118
 #define ID_TOGGLE 124
+#define ID_FIND 125
+#define ID_CONFLICTS 126
+#define ID_NEXT 127
+#define ID_NORMAL 128
+#define ID_FULL 129
+#define ID_RESULTS 130
+#define ID_REFRESH 131
+#define ID_FIND_LABEL 132
 #define ID_MARK_BLACK 119
 #define ID_MARK_WHITE 120
 #define ID_QUEUE 117
@@ -41,6 +49,7 @@ inline bool darkMode() {
     return light == 0;
 }
 int runTray(bool silent);
+int listPaths(const vector<wstring>& args);
 int runQueue(HWND source, HWND explorer);
 int reviewDeletion(const vector<wstring>& paths);
 vector<wstring> selectedPaths(HWND explorer);

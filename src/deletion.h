@@ -1,6 +1,7 @@
 #pragma once
 #include "app.h"
 #include <UIAutomation.h>
+#include <array>
 
 bool isExplorerProcess(DWORD pid);
 bool inUseTitle(HWND hwnd);
@@ -36,10 +37,12 @@ struct DeleteTask {
     HWND dialog = nullptr;
     DWORD pid = 0, thread = 0;
     Buttons original;
+    std::array<vector<int>,4> runtimeIds;
     ComPtr<IUIAutomation> automation;
     bool detached = false;
     int index=0, tiles=0;
     bool attach(HWND h, int ordinal=0);
+    bool reopen(DeleteTask& worker) const;
     size_t itemCount() const;
     bool accepts(const Target& candidate) const;
     Resolution resolve(const vector<wstring>& selection) const;

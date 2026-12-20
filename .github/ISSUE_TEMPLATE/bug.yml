@@ -1,0 +1,21 @@
+name: Bug report / 问题反馈
+description: Report a reproducible issue in LockLens
+body:
+  - type: input
+    id: version
+    attributes:
+      label: LockLens version, Windows build and display language
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps, expected behavior and actual behavior
+      description: Use synthetic filenames and remove account names and private paths.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Optional redacted diagnostic output
+      description: Use the tray diagnostic report or the read-only --diagnostics CLI option.

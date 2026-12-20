@@ -74,13 +74,13 @@ void showResults() {
     }
     const auto size = results.owners.size();
 
-    wstring summary = !size ? tr(L"未检测到占用", L"No users detected") :
+    wstring summary = results.usage.empty() ? tr(L"未检测到占用", L"No users detected") :
         std::to_wstring(size)+tr(L" 个进程  ·  删除冲突 ",L" processes  ·  Conflicts ")+
         std::to_wstring(results.conflicts)+L" / "+std::to_wstring(results.usage.size());
     if (results.skipped) summary = tr(L"检测不完整，跳过项目或目录树 ", L"Partial scan, items or trees skipped: ") +
         std::to_wstring(results.skipped) + L"   ·   " + summary;
     label(ID_INFO, summary);
-    emptyState(size ? nullptr : results.skipped ?
+    emptyState(!results.usage.empty() ? nullptr : results.skipped ?
         tr(L"部分位置无法检查，请核对路径和权限",L"Some items were skipped. Check the path and permissions.") :
         tr(L"请回到资源管理器重试删除",L"Try deleting the item again in Explorer"));
     lines=byFile(results);
@@ -297,6 +297,13 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE, PWSTR, int) {
     if (argc > first && (!wcscmp(args[first], L"--light") || !wcscmp(args[first], L"--dark")))
         themeOverride = !wcscmp(args[first++], L"--dark");
     wstring arg = argc > first ? args[first] : L"";
+    if (arg==L"--list") {
+        vector<wstring> options;
+        for (int i=first+1;i<argc;++i) options.emplace_back(args[i]);
+        LocalFree(args);
+        try { return listPaths(options); }
+        catch (...) { return 2; }
+    }
     bool operation=arg==L"--operation" && argc==first+3;
     bool review=arg==L"--review-delete" || arg==L"--review-selection";
     vector<wstring> targets;

@@ -1,0 +1,14 @@
+name: Feature request / 功能建议
+description: Suggest an improvement for the Windows file review workflow
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe where the current workflow slows you down.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Suggested behavior

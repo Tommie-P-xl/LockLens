@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/Tommie-P-xl/LockLens/actions/workflows/windows.yml"><img alt="Build" src="https://github.com/Tommie-P-xl/LockLens/actions/workflows/windows.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Tommie-P-xl/LockLens?color=00736e&label=release"></a>
-  <img alt="Windows 10 and 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20%C2%B7%20x64-166697">
+  <img alt="Windows x64 and ARM64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20%C2%B7%20x64%20%2B%20ARM64-166697">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-476174"></a>
 </p>
 
@@ -15,7 +15,8 @@
 <p align="center">
   <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest/download/LockLens.exe"><strong>下载最新版 LockLens.exe</strong></a>
   &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest">便携包与校验文件</a>
-  &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/tag/v1.3.0">v1.3.0 更新说明</a>
+  &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/tag/v1.4.0">v1.4.0 更新说明</a>
+  &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest/download/LockLens-arm64.exe">Windows ARM64</a>
   &nbsp; · &nbsp; <a href="README.en.md">English</a>
 </p>
 
@@ -33,7 +34,7 @@
 
 ## 文件夹里有多个文件删不掉？
 
-资源管理器第一次报告占用时，只要能核验最初选中的文件夹，LockLens 就会扫描它和仍在里面的子目录、文件。**不需要在资源管理器里逐个点「跳过」。** 扫描时能看到已检查的项目数，完成后每个占用路径单独一行，直接显示文件名、所在文件夹、进程名、PID 和状态。共享进程的文件排在一起，组内按文件名排序。不同目录下的同名文件可以分别处理。
+资源管理器第一次报告占用时，只要能核验最初选中的文件夹，LockLens 就会扫描它和仍在里面的子目录、文件。**不需要在资源管理器里逐个点「跳过」。** 系统弹出的队列优先扫描删除冲突，已找到的项目会陆续显示。可用「深度扫描」补查允许共享删除的占用和可读取的加载模块。每个路径单独一行，直接显示文件名、所在文件夹、进程名、PID 和状态。共享进程的文件排在一起，组内按文件名排序。不同目录下的同名文件可以分别处理。
 
 ### 「删除冲突」和「正在使用」有什么区别？
 
@@ -67,7 +68,7 @@
 
 <p align="center"><img src="docs/queue.png" width="931" alt="深色主题中的文件列表，表头显示部分勾选"></p>
 
-窗口可以调整大小。选中行的高亮和点击范围会延伸到表格右边缘，滚动条出现时会自动让出空间。
+窗口可以调整大小。搜索框支持文件名、进程名或 PID，也可切换「仅看冲突」或跳到下一条冲突。**操作只应用于当前可见且勾选的行**。隐藏的勾选会保留，清除筛选后可继续处理。
 
 1. **勾选文件**　点击表头勾选框可全选或清空，横线表示部分选中。按空格可切换当前行。自动弹窗仅在最初只有一个独立文件时预勾选它。后续加入的文件、文件夹内新发现的占用项均需自行勾选。
 2. **核对进程**　点击文件名查看完整路径。点击进程列或右键可选择要结束的进程。只有一个进程且检测到冲突、允许结束时才会预选。多个进程共用文件时，请逐个核对。同一个进程只会结束一次。结束共享进程可能影响其他文件，确认窗口会列出已识别的关联项。
@@ -76,7 +77,8 @@
 | 操作 | 对勾选项的影响 |
 | --- | --- |
 | 取消删除 | 保留项目和进程，从队列移除所选项。 |
-| 仅结束进程 | 保留项目，结束勾选的进程。需要删除时，再按 Shift + Delete。 |
+| 正常关闭 | 请求程序正常退出，保留文件。处理保存提示后按 F5 复查。 |
+| 强制结束 | 结束所选进程并保留文件。 |
 | 结束进程并永久删除 | 结束勾选的进程，重新核验占用和文件身份后永久删除。已无进程占用时，按钮会显示「永久删除所选项」。 |
 
 > [!IMPORTANT]
@@ -98,7 +100,7 @@ LockLens 按当前 Windows 账户的实际位置识别桌面、下载、文档�
 3. **保存并关闭**　优先使用「正常关闭」，处理程序自己的保存提示。检测结果会自动刷新。回到资源管理器，重试删除、移动或重命名。
 
 > [!WARNING]
-> 「强制结束」会终止整个进程，未保存的工作可能丢失。LockLens 会先请求确认，并重新核对进程身份和占用关系。手动检测窗口不执行删除。
+> 「强制结束」会终止整个进程，未保存的工作可能丢失。LockLens 会先请求确认，并重新核对进程身份和占用关系。手动检测窗口不执行删除。批量操作完成后可点「处理结果」展开逐项清单。
 
 | 看到的结果 | 如何处理 |
 | --- | --- |
@@ -106,6 +108,8 @@ LockLens 按当前 Windows 账户的实际位置识别桌面、下载、文档�
 | **关闭按钮不可用** | 多条结果请先选一行。关键进程、资源管理器、其他用户和无法核验身份的进程仅供查看。 |
 
 ## 系统资源占用
+
+v1.4.0 在 Windows 11 x64、本地 NTFS 用命令行快速模式测试，每个场景运行 3 次。500 个文件、5 个共享冲突用时 **0.286–0.303 秒**。10,000 个文件、50 个共享冲突用时 **2.767–2.863 秒**。每次都找到了预设冲突。这里统计的是找删除冲突的命令行路径，下面 v1.3.0 的数据是完整检测窗口，覆盖范围和计时入口不同。 [复测脚本](benchmarks/Measure-LockLens.ps1)
 
 **日常只运行托盘时，实测工作集约 12.1 MiB。** 托盘响应窗口事件，空闲时不会定期扫描磁盘。打开检测窗口后，独立进程按需检查目标，关窗后退出。
 
@@ -136,7 +140,7 @@ Windows 11 x64，16 个逻辑处理器，本地 NTFS。空闲时每秒采样一�
 <details>
 <summary><b>安装、更新和卸载</b></summary>
 
-支持 Windows 10 1607 及以上、Windows 11 x64。只需一个 EXE，无需安装服务、驱动或额外运行库。建议先把 EXE 放到固定位置，再启用可选集成。发布文件尚未做数字签名，可下载同版 `SHA256SUMS.txt`，用 PowerShell 核对。
+提供 Windows 10 1607 及以上和 Windows 11 的 x64 便携版，以及 Windows 11 ARM64 原生便携版。只需一个 EXE，无需安装服务、驱动或额外运行库。建议先把 EXE 放到固定位置，再启用可选集成。发布的 EXE 尚未做 Authenticode 签名。可下载对应架构的 SHA-256 清单，也可通过 GitHub 验证构建来源。
 
 ```powershell
 Get-FileHash .\LockLens.exe -Algorithm SHA256
@@ -181,13 +185,25 @@ Get-FileHash .\LockLens.exe -Algorithm SHA256
 
 `--review-delete` 只打开检查窗口，支持多个完整路径，不接受通配符、磁盘根目录或共享根目录。需要手动勾选并确认才能永久删除。程序没有静默删除模式。
 
+### 只读命令行
+
+```powershell
+& .\LockLens.exe --list --json 'C:\Example\report.pdf' 'C:\Example\Work' | ConvertFrom-Json
+& .\LockLens.exe --list --json --conflicts-only --diagnostics 'C:\Example\Work'
+```
+
+`--conflicts-only` 启用快速模式。`--deep` 允许用已加载的可执行模块补查。`--diagnostics` 只输出计数、耗时和错误码，省略路径、进程名和 PID。退出码 `0` 表示无共享冲突，`1` 表示发现共享冲突，`2` 表示至少一项无法完整检测，`64` 表示参数或输出错误。托盘也可选择「记录本次托盘诊断」及「复制托盘诊断」，记录仅保留在本次运行内。
+
 ## 构建和发布
+
+[更新日志](CHANGELOG.md) · [兼容性和性能测试](docs/testing.md) · [参与开发](CONTRIBUTING.md)
 
 安装 Visual Studio 2022 或 Build Tools，勾选「使用 C++ 的桌面开发」、MSVC x64 工具和 Windows SDK。在项目根目录打开 PowerShell。
 
 ```powershell
 .\build.cmd test     # 编译、运行临时文件和进程测试
-.\package.ps1        # 重新构建并测试，生成 dist 目录
+.\package.ps1               # x64
+.\package.ps1 -Architecture arm64  # 使用 ARM64 MSVC 工具链，生成 dist 目录
 ```
 
 [GitHub Actions](.github/workflows/windows.yml) 在分支推送和拉取请求中构建并测试。发布时更新 `src/app.rc` 的版本号，再推送匹配的 `vX.Y.Z` 标签。工作流校验版本和 SHA-256 后发布 EXE、便携 ZIP、源码 ZIP 及校验文件。只有标签发布任务拥有仓库写权限。

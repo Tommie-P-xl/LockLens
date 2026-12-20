@@ -214,8 +214,31 @@ bool DeleteTask::attach(HWND h,int ordinal) {
     dialog=h;
     index=ordinal;
     thread=GetWindowThreadProcessId(h,&pid);
-    return thread && SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,
-        IID_PPV_ARGS(&automation))) && read(original);
+    if (!thread || FAILED(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&automation))) || !read(original)) return false;
+    IUIAutomationElement* elements[]={original.tile.Get(),original.name.Get(),original.cancel.Get(),original.retry.Get()};
+    for (size_t i=0;i<runtimeIds.size();++i) {
+        SAFEARRAY* id=nullptr;
+        if (FAILED(elements[i]->GetRuntimeId(&id)) || !id) continue;
+        LONG lo=0,hi=-1;
+        int* values=nullptr;
+        if (SUCCEEDED(SafeArrayGetLBound(id,1,&lo)) && SUCCEEDED(SafeArrayGetUBound(id,1,&hi)) &&
+            hi>=lo && hi-lo<128 && SUCCEEDED(SafeArrayAccessData(id,reinterpret_cast<void**>(&values)))) {
+            runtimeIds[i].assign(values,values+hi-lo+1);
+            SafeArrayUnaccessData(id);
+        }
+        SafeArrayDestroy(id);
+    }
+    return true;
+}
+
+bool DeleteTask::reopen(DeleteTask& worker) const {
+    // UI Automation interfaces stay in the apartment that obtained them.
+    if (detached) { worker.detached=true; return true; }
+    return std::none_of(runtimeIds.begin(),runtimeIds.end(),[](const auto& id){return id.empty();}) &&
+        worker.attach(dialog,index) && worker.pid==pid && worker.thread==thread &&
+        worker.runtimeIds==runtimeIds && worker.original.item==original.item &&
+        worker.original.summary==original.summary && !worker.original.applyAll;
 }
 
 size_t DeleteTask::itemCount() const {
@@ -258,10 +281,11 @@ bool DeleteTask::accepts(const Target& target) const {
     if (source.empty()) return false;
     wstring parent=target.path.substr(0,target.path.find_last_of(L"\\/"));
     if (parent.size()==2 && parent.back()==L':') parent+=L'\\';
-    if (sameName(parent,source)) return true;
-    for (const auto& known:knownPaths(source))
+    const auto knownFolders=knownPaths(source);
+    for (const auto& known:knownFolders)
         if (!_wcsicmp(parent.c_str(),known.c_str())) return true;
-    return false;
+    // A plain same-name folder must not impersonate a Windows known folder.
+    return knownFolders.empty() && sameName(parent,source);
 }
 
 Resolution DeleteTask::resolve(const vector<wstring>& selection) const {
@@ -433,8 +457,11 @@ bool Target::erase() const {
         FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));
     FILE_ID_INFO now{};
+    FILE_ATTRIBUTE_TAG_INFO attrs{};
     FILE_DISPOSITION_INFO disposition{TRUE};
-    if (!h || !GetFileInformationByHandleEx(h.h,FileIdInfo,&now,sizeof(now)) ||
+    if (!h || !GetFileInformationByHandleEx(h.h,FileAttributeTagInfo,&attrs,sizeof(attrs)) ||
+        (attrs.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !GetFileInformationByHandleEx(h.h,FileIdInfo,&now,sizeof(now)) ||
         memcmp(&identity,&now,sizeof(now)) ||
         !SetFileInformationByHandle(h.h,FileDispositionInfo,&disposition,sizeof(disposition)))
         return false;

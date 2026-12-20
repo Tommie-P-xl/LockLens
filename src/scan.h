@@ -7,6 +7,7 @@
 #include <atomic>
 #include <algorithm>
 #include <memory>
+#include <functional>
 
 using std::wstring;
 using std::vector;
@@ -26,21 +27,27 @@ struct Owner {
     unsigned hits = 0;
     bool conflict = false, allowed = false;
 };
+enum class Ownership { Native, RestartManager, Mixed, MappedImage, Unknown };
 struct Usage {
     wstring path;
     vector<DWORD> pids;
-    bool conflict;
+    bool conflict=false;
+    DWORD probeError=0;
+    Ownership source=Ownership::Native;
 };
 struct Result {
     vector<Owner> owners;
     vector<Usage> usage;
     unsigned conflicts = 0;
     unsigned skipped = 0;
+    unsigned nativeQueries = 0, restartQueries = 0;
     DWORD error = 0;
 };
 struct Job {
-    bool single=false;
-    wstring path;
+    bool single=false, conflictsOnly=false, deep=false;
+    wstring path, priorityPath;
+    vector<wstring> previouslyListed;
+    std::function<void(const Usage&,const vector<Owner>&)> found;
     std::atomic<bool> cancel{false};
     std::atomic<unsigned> count{0};
     Result result;

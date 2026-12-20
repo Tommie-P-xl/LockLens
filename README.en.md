@@ -14,7 +14,8 @@
 <p align="center">
   <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest/download/LockLens.exe"><strong>Download the latest LockLens.exe</strong></a>
   &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest">Portable ZIP and checksums</a>
-  &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/tag/v1.3.0">v1.3.0 release notes</a>
+  &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/tag/v1.4.0">v1.4.0 release notes</a>
+  &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest/download/LockLens-arm64.exe">Windows ARM64</a>
   &nbsp; · &nbsp; <a href="README.md">简体中文</a>
 </p>
 
@@ -25,7 +26,7 @@
 
 ## Several locked files in one folder
 
-Once Explorer reports the first lock and LockLens can verify the selected folder, it scans the remaining tree. There is no need to skip files one by one. Each row shows one file, its folder, process names, PIDs and status. Files sharing a process appear together, sorted by file name within each group. Files with the same name in different folders are listed separately. A shared process is ended only once.
+Once Explorer reports the first lock and LockLens can verify the selected folder, it probes the remaining tree for sharing conflicts and streams results. Use Deep scan to look for compatible opens and accessible mapped modules. There is no need to skip files one by one. Each row shows one file, its folder, process names, PIDs and status. Files sharing a process appear together, sorted by file name within each group. Files with the same name in different folders are listed separately. A shared process is ended only once.
 
 ### Conflict or In use?
 
@@ -50,6 +51,8 @@ Run the tray app and use Explorer as usual. Supported English and Chinese perman
 
 LockLens checks the Explorer operation, so Shift + Delete, a permanent delete menu command or a direct deletion that bypasses the Recycle Bin can all work if the same supported dialog appears. Visible background operations remain monitored even during long deletes. Drives without a Recycle Bin, oversized items, virtual folders and remote paths depend on the actual dialog and the availability of a verifiable selection. Emptying the Recycle Bin is unsupported.
 
+Search by file name, process or PID. You can show conflicts only or jump to the next conflict. Actions apply to visible checked rows. Hidden checks are preserved when you clear the filter.
+
 1. Use the header checkbox to select or clear all rows. A dash indicates a partial selection. Space toggles the current row. Only a single initial file is preselected in an automatic queue. Later arrivals and newly discovered descendants start unchecked.
 2. Click a file for its full path. Click the process column to choose which processes to end. A single eligible process is preselected only when a conflict is detected. Save your work. A process can be shared with unchecked files.
 3. Review the exact paths and processes before confirming.
@@ -57,7 +60,8 @@ LockLens checks the Explorer operation, so Shift + Delete, a permanent delete me
 | Action | Result |
 | --- | --- |
 | Cancel delete | Keep the checked files and processes. |
-| End processes only | Keep the files. Retry Shift + Delete manually when ready. |
+| Close app | Request a normal close. Respond to save prompts, then press F5 to check again. |
+| Force quit | End the selected processes and keep the files. |
 | End and delete permanently | End checked processes, verify the targets again and permanently delete checked items. If no process remains, confirm deletion alone. |
 
 > [!IMPORTANT]
@@ -88,6 +92,8 @@ LockLens uses the current Windows locations of Desktop, Downloads, Documents, Pi
 
 ## System resource usage
 
+On Windows 11 x64 with local NTFS, v1.4.0's conflict-only CLI took **0.286–0.303 s** for 500 files with 5 sharing conflicts and **2.767–2.863 s** for 10,000 files with 50 conflicts. All expected conflicts were found in three runs per scenario. The v1.3.0 numbers below measured full GUI inspection. [Benchmark script](benchmarks/Measure-LockLens.ps1)
+
 **The idle tray used about 12.1 MiB of working set in a local test.** It reacts to window events without periodically scanning drives. Manual scans run in a separate process that exits when the inspector closes.
 
 | Local v1.3.0 test | Working set | Private bytes | Average CPU across the system | Observation or elapsed time |
@@ -111,7 +117,7 @@ Look in the notification area, including hidden icons. Click to inspect or right
 <details>
 <summary><b>Installation, updates and removal</b></summary>
 
-Windows 10 version 1607 or later and Windows 11 x64. No separate runtime, driver or service is required. This executable is unsigned. Compare the output of `Get-FileHash .\LockLens.exe -Algorithm SHA256` with the matching release's `SHA256SUMS.txt`.
+Portable builds support Windows 10 version 1607 or later and Windows 11 on x64, and Windows 11 on ARM64. The public executables are unsigned. The release includes matching SHA-256 files and GitHub build attestations.
 
 Exit the tray and any inspector windows before replacing the EXE. Before moving or removing it, turn off the two optional integrations from the original location. The [Chinese guide](README.md) lists the per-user registry keys.
 </details>
@@ -141,9 +147,20 @@ You can also use `--zh` or `--light`. By default, the inspector follows your Win
 
 `--review-delete` opens an interactive review for one or more full paths. Wildcards, drive roots and share roots are rejected. Deletion requires checking targets and confirming in the UI. There is no silent delete mode.
 
+### Read-only CLI
+
+```powershell
+& .\LockLens.exe --list --json 'C:\Example\report.pdf' 'C:\Example\Work' | ConvertFrom-Json
+& .\LockLens.exe --list --json --conflicts-only --diagnostics 'C:\Example\Work'
+```
+
+Use `--deep` to check for accessible mapped modules. Diagnostic output omits paths, process names and PIDs. Exit codes are `0` for no sharing conflict, `1` for detected sharing conflicts, `2` for an incomplete result or scan error, and `64` for argument or output errors. Enable session diagnostics from the tray menu to copy counts for Explorer events without including file paths.
+
 ## Build and release
 
-Install Visual Studio 2022 Build Tools with Desktop development with C++, x64 MSVC and a Windows SDK. Run `.\build.cmd test` for a build with disposable test fixtures or `.\package.ps1` to build, test and package into `dist`.
+[Changelog](CHANGELOG.md) · [Compatibility and benchmark instructions](docs/testing.md) · [Contributing](CONTRIBUTING.md)
+
+Install Visual Studio 2022 Build Tools with Desktop development with C++, x64 MSVC and a Windows SDK. Run `.\build.cmd test` for a build with disposable test fixtures or `.\package.ps1` to build, test and package into `dist`. Use `./package.ps1 -Architecture arm64` with the ARM64 toolchain.
 
 [GitHub Actions](.github/workflows/windows.yml) builds branches and pull requests. To publish, update the versions in `src/app.rc` and push a matching `vX.Y.Z` tag. The release job verifies checksums before publishing the executable, portable ZIP, source ZIP and SHA-256 list.
 

@@ -171,8 +171,9 @@ inline void github() {
 }
 inline void drawButton(DRAWITEMSTRUCT& item) {
     bool disabled = (item.itemState & ODS_DISABLED) != 0;
-    bool primary = !disabled && (item.CtlID == ID_SCAN || item.CtlID == ID_CLOSE);
-    bool danger = !disabled && item.CtlID == ID_FORCE;
+    bool primary = !disabled && (item.CtlID == ID_SCAN || item.CtlID == ID_NORMAL ||
+        (!queue && item.CtlID == ID_CLOSE));
+    bool danger = !disabled && (item.CtlID == ID_FORCE || (queue && item.CtlID == ID_CLOSE));
     bool hover = !disabled && hot == item.hwndItem;
     COLORREF bg = primary ? color.accent : danger ? color.dangerBg : color.card;
     COLORREF fg = disabled ? color.dim : primary ? color.onAccent : danger ? color.danger : color.text;
@@ -354,7 +355,7 @@ inline void resize() {
     RECT rc{};
     GetClientRect(window,&rc);
     int w=rc.right, h=rc.bottom, m=px(14), gap=px(7), bh=px(29);
-    int top=px(queue?44:79), head=px(30), tail=h-px(75);
+    int top=px(queue?77:79), head=px(30), tail=h-px(queue?100:75);
     const bool visible=(GetWindowLongPtrW(list,GWL_STYLE)&WS_VISIBLE)!=0;
     if (visible) SendMessageW(list,WM_SETREDRAW,FALSE,0);
     auto place=[](int id,int x,int y,int width,int height) {
@@ -368,12 +369,24 @@ inline void resize() {
         place(ID_SCAN,w-m-px(104),px(8),px(68),bh);
     }
     place(ID_INFO,m,px(queue?14:52),w-2*m-px(40),px(22));
+    if (queue) {
+        place(ID_FIND_LABEL,m,px(48),px(106),px(22));
+        place(ID_FIND,m+px(108),px(46),w-2*m-px(491),px(23));
+        place(ID_CONFLICTS,w-m-px(376),px(43),px(114),bh);
+        place(ID_NEXT,w-m-px(255),px(43),px(77),bh);
+        place(ID_REFRESH,w-m-px(171),px(43),px(75),bh);
+        place(ID_FULL,w-m-px(89),px(43),px(89),bh);
+    }
     int indent=queue?px(32):0;
     place(ID_TOGGLE,m,top,indent,head);
     place(ID_COLUMNS,m+indent,top,w-2*m-indent,head);
     place(ID_LIST,m,top+head,w-2*m,tail-top-head);
     place(ID_EMPTY,m,top+head,w-2*m,tail-top-head);
     place(ID_SELECTED,m,tail+px(6),w-2*m,px(19));
+    if (queue) {
+        place(ID_SELECTED,m,tail+px(6),w-2*m-px(94),px(19));
+        place(ID_RESULTS,w-m-px(87),tail+px(2),px(87),px(24));
+    }
     int right=w-m;
     auto action=[&](int id,int width) {
         right-=px(width);
@@ -382,8 +395,11 @@ inline void resize() {
     };
     action(ID_FORCE,queue?(chinese?158:208):96);
     action(ID_CLOSE,queue?(chinese?100:143):96);
-    if (queue) action(ID_ABORT,chinese?84:110);
-    place(ID_HINT,m,h-px(34),right-m,px(21));
+    if (queue) {
+        action(ID_NORMAL,chinese?96:109);
+        action(ID_ABORT,chinese?84:110);
+    }
+    place(ID_HINT,m,h-px(queue?67:34),queue?w-2*m:right-m,px(21));
     int available=w-2*m-GetSystemMetricsForDpi(SM_CXVSCROLL,GetDpiForWindow(window));
     widths[4]=px(chinese?102:121);
     widths[3]=px(116);
@@ -411,7 +427,7 @@ inline void layout() {
     bold=CreateFontIndirectW(&lf);
     lf.lfHeight=-px(16);
     title=CreateFontIndirectW(&lf);
-    for (int id=ID_PATH;id<=ID_TOGGLE;++id)
+    for (int id=ID_PATH;id<=ID_FIND_LABEL;++id)
         if (GetDlgItem(window,id)) SendDlgItemMessageW(window,id,WM_SETFONT,(WPARAM)(id==ID_INFO?bold:body),TRUE);
     for (auto font:{priorBody,priorBold,priorTitle}) if(font) DeleteObject(font);
     auto prior=spacer;
@@ -433,7 +449,7 @@ inline void init(HWND h,HWND lv,bool review=false) {
         col.pszText=const_cast<wchar_t*>(heading(i));
         ListView_InsertColumn(list,i,&col);
     }
-    for (int id:{ID_FILE,ID_DIR,ID_SCAN,ID_CLOSE,ID_FORCE,ID_ABORT,ID_GITHUB})
+    for (int id:{ID_FILE,ID_DIR,ID_SCAN,ID_CLOSE,ID_FORCE,ID_ABORT,ID_GITHUB,ID_NORMAL,ID_CONFLICTS,ID_NEXT,ID_FULL,ID_RESULTS,ID_REFRESH})
         if (auto child=GetDlgItem(h,id)) SetWindowSubclass(child,hoverButton,1,0);
     layout();
 }
@@ -484,7 +500,7 @@ inline int menu(const FileLine* line,const vector<bool>* chosen=nullptr,bool edi
     return action;
 }
 inline void minimum(LPARAM l) {
-    reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize={px(720),px(330)};
+    reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize={px(720),px(queue?375:330)};
 }
 inline void release() {
     for(auto font:{title,body,bold}) if (font) DeleteObject(font);

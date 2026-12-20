@@ -8,6 +8,8 @@ struct FileLine {
     wstring path, cells[5];
     vector<Owner> owners;
     bool conflict=false, checked=false, restricted=false;
+    DWORD probeError=0;
+    Ownership source=Ownership::Native;
     int current=-1;
     void describe(const wstring& value, const wstring& fallback=L"") {
         path=value;
@@ -22,12 +24,20 @@ struct FileLine {
         }
         if (owners.empty()) cells[2]=cells[3]=L"—";
         if (owners.size()==1) current=0;
-        restricted=!owners.empty() && std::none_of(owners.begin(),owners.end(),[](const Owner& o){return o.allowed;});
-        cells[4]=restricted?tr(L"受保护",L"Protected"):conflict?tr(L"删除冲突",L"Conflict"):
+        restricted=(!owners.empty() && std::none_of(owners.begin(),owners.end(),[](const Owner& o){return o.allowed;})) ||
+            (conflict && owners.empty()) || (probeError && !conflict) || source==Ownership::Unknown;
+        cells[4]=conflict && owners.empty()?tr(L"冲突 · 未知",L"Unknown owner"):
+            (probeError && !conflict) || source==Ownership::Unknown?tr(L"无法判断",L"Unknown"):
+            conflict?tr(L"删除冲突",L"Conflict"):restricted?tr(L"受保护",L"Protected"):
             owners.empty()?tr(L"未见占用",L"No lock"):tr(L"正在使用",L"In use");
     }
     wstring details() const {
         wstring text=path;
+        if (probeError) text+=tr(L"\r\n删除访问测试错误 ",L"\r\nDelete access check error ")+std::to_wstring(probeError);
+        if (!owners.empty()) text+=tr(L"\r\n检测来源  ",L"\r\nDetection source  ")+
+            wstring(source==Ownership::MappedImage?tr(L"加载模块",L"Loaded modules"):
+                    source==Ownership::Mixed?L"Windows + Restart Manager":
+                    source==Ownership::RestartManager?L"Restart Manager":L"Windows");
         for (const auto& o:owners) {
             text+=L"\r\nPID "+std::to_wstring(o.pid)+L"   "+o.image;
             if (!o.allowed) text+=tr(L"  (受保护)",L"  (protected)");
@@ -43,11 +53,14 @@ inline vector<FileLine> byFile(const Result& result) {
     for (const auto& use:result.usage) {
         auto& line=lines.emplace_back();
         line.conflict=use.conflict;
+        line.probeError=use.probeError;
+        line.source=use.source;
         for (DWORD pid:use.pids) {
             auto& o=line.owners.emplace_back(*names.at(pid));
             // Recheck the selected path, even when this PID held other files.
             o.example=use.path;
             o.conflict=use.conflict;
+            if (use.source==Ownership::MappedImage) o.allowed=false;
         }
         line.describe(use.path);
     }

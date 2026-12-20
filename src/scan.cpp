@@ -1,6 +1,7 @@
 #include "scan.h"
 #include <winternl.h>
 #include <restartmanager.h>
+#include <tlhelp32.h>
 #include <map>
 #include <cwctype>
 #pragma comment(lib, "rstrtmgr.lib")
@@ -122,31 +123,75 @@ static bool ownersOf(const wstring& path, DWORD attrs, Pids& ids) {
 }
 
 // Opening for DELETE tests sharing. No deletion disposition is ever set.
-static bool conflictOn(const wstring& path) {
+static DWORD probeDelete(const wstring& path) {
     Handle probe(CreateFileW(path.c_str(), DELETE, FILE_SHARE_DELETE | FILE_SHARE_READ |
         FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS |
         FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    return !probe && GetLastError() == ERROR_SHARING_VIOLATION;
+    return probe ? ERROR_SUCCESS : GetLastError();
 }
 
 void scan(Job& job) {
     auto& result = job.result;
     DWORD attrs = GetFileAttributesW(job.path.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES) { result.error = GetLastError(); return; }
+    std::multimap<wstring,DWORD> loadedImages;
+    if (job.deep && !job.cancel) {
+        Handle processes(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0));
+        PROCESSENTRY32W process{sizeof(process)};
+        if (processes && Process32FirstW(processes.h,&process)) do {
+            if (job.cancel) return;
+            if (process.th32ProcessID<=4 || process.th32ProcessID==GetCurrentProcessId()) continue;
+            Handle modules(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE|TH32CS_SNAPMODULE32,process.th32ProcessID));
+            MODULEENTRY32W module{sizeof(module)};
+            if (modules && Module32FirstW(modules.h,&module)) do {
+                wstring path=module.szExePath;
+                if (!_wcsicmp(path.c_str(),job.path.c_str()) ||
+                    ((attrs&FILE_ATTRIBUTE_DIRECTORY) && path.size()>job.path.size() &&
+                     !_wcsnicmp(path.c_str(),job.path.c_str(),job.path.size()) &&
+                     (job.path.back()==L'\\' || path[job.path.size()]==L'\\')))
+                    loadedImages.emplace(std::move(path),process.th32ProcessID);
+            } while (!job.cancel && Module32NextW(modules.h,&module));
+        } while (Process32NextW(processes.h,&process));
+    }
     std::map<DWORD, Owner> owners;
     Pids ids;
-    auto visit = [&](const wstring& path, DWORD attr) {
+    std::sort(job.previouslyListed.begin(),job.previouslyListed.end());
+    auto visit = [&](const wstring& path, DWORD attr, bool explicitPath=false) {
         ++job.count;
         if (attr & FILE_ATTRIBUTE_REPARSE_POINT) { ++result.skipped; return; }
+        const DWORD probeError=probeDelete(path);
+        const bool conflict=probeError==ERROR_SHARING_VIOLATION;
+        if (job.conflictsOnly && !explicitPath && !probeError &&
+            !std::binary_search(job.previouslyListed.begin(),job.previouslyListed.end(),path)) return;
         ids.clear();
-        if (!ownersOf(path, attr, ids)) { ++result.skipped; return; }
+        ++result.nativeQueries;
+        const bool native=nativeOwners(path,ids);
+        ids.erase(std::remove(ids.begin(), ids.end(), GetCurrentProcessId()), ids.end());
+        bool restarted=false;
+        if (!(attr & FILE_ATTRIBUTE_DIRECTORY) && (!native || (conflict && ids.empty()) ||
+            (job.deep && explicitPath))) {
+            ++result.restartQueries;
+            restarted=restartOwners(path,ids);
+        }
+        if (!native && !restarted) ++result.skipped;
+        // A module observation supplies a viewing hint if the path APIs
+        // could not attribute the use. It never authorizes process actions.
+        bool mapped=false;
+        if (ids.empty()) {
+            auto range=loadedImages.equal_range(path);
+            mapped=range.first!=range.second;
+            for (auto it=range.first;it!=range.second;++it) ids.push_back(it->second);
+        }
         std::sort(ids.begin(), ids.end());
         ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
         ids.erase(std::remove(ids.begin(), ids.end(), GetCurrentProcessId()), ids.end());
-        if (ids.empty()) return;
-        bool conflict = conflictOn(path);
-        result.usage.push_back({path,ids,conflict});
+        if (ids.empty() && !probeError && (native || restarted)) return;
+        auto source=mapped ? Ownership::MappedImage : native ? (restarted?Ownership::Mixed:Ownership::Native) :
+            restarted?Ownership::RestartManager:Ownership::Unknown;
+        if (ids.empty() && !native && !restarted && !probeError) source=Ownership::Unknown;
+        const auto& usage=result.usage.emplace_back(Usage{path,ids,conflict,probeError,source});
         if (conflict) ++result.conflicts;
+        vector<Owner> current;
         for (auto pid : ids) {
             auto& owner = owners[pid];
             if (!owner.hits) {
@@ -161,9 +206,21 @@ void scan(Job& job) {
             if (!owner.hits || (conflict && !owner.conflict)) owner.example = path;
             owner.conflict |= conflict;
             ++owner.hits;
+            if (job.found) {
+                current.push_back(owner);
+                if (mapped) current.back().allowed=false;
+            }
         }
+        if (job.found) job.found(usage,current);
     };
-    visit(job.path, attrs);
+    if (job.cancel) return;
+    if (!job.priorityPath.empty() && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        auto priorityAttributes=GetFileAttributesW(job.priorityPath.c_str());
+        if (priorityAttributes!=INVALID_FILE_ATTRIBUTES && !(priorityAttributes&FILE_ATTRIBUTE_DIRECTORY))
+            visit(job.priorityPath,priorityAttributes,true);
+        else job.priorityPath.clear();
+    }
+    visit(job.path, attrs, true);
     vector<wstring> folders;
     if (!job.single && (attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT))
         folders.push_back(job.path);
@@ -187,6 +244,7 @@ void scan(Job& job) {
             if (job.cancel) break;
             if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
             wstring child = parent + data.cFileName;
+            if (!job.priorityPath.empty() && child==job.priorityPath) continue;
             visit(child, data.dwFileAttributes);
             if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
                 !(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) folders.push_back(child);

@@ -10,13 +10,18 @@ constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run
 constexpr wchar_t fileKey[] = L"Software\\Classes\\*\\shell\\LockLens";
 constexpr wchar_t folderKey[] = L"Software\\Classes\\Directory\\shell\\LockLens";
 constexpr UINT trayEvent = WM_APP+1;
-enum { Open = 1, Inspect, Startup, Context, Exit, Prompt, ReviewSelection };
+enum { Open = 1, Inspect, Startup, Context, Exit, Prompt, ReviewSelection, Diagnostics, CopyDiagnostics };
 HWND tray, tip, button, lastExplorer, sourceDialog;
-HANDLE checking = nullptr;
-HWND checkedDialog = nullptr;
 HWINEVENTHOOK hook, titleHook, showHook;
-HWND recentFolder;
-struct PendingWindow { HWND dialog, source; DWORD pid, thread; bool reported=false; };
+struct PendingWindow {
+    HWND dialog=nullptr, source=nullptr;
+    DWORD pid=0, thread=0, sourceThread=0, sourcePid=0;
+    std::shared_ptr<Handle> checker;
+    bool reported=false;
+};
+bool diagnostic=false;
+ULONGLONG diagnosticStart=0;
+unsigned eventsSeen=0, launched=0, unresolved=0;
 vector<PendingWindow> pending;
 UINT taskbar;
 bool hotkey;
@@ -91,6 +96,10 @@ void popup() {
     AppendMenuW(menu, MF_STRING | (installed ? MF_CHECKED : 0), Context,
         tr(L"添加到右键菜单",L"Add to Explorer context menu"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (diagnostic?MF_CHECKED:0), Diagnostics,
+        tr(L"记录本次托盘诊断",L"Record tray diagnostics"));
+    if (diagnostic) AppendMenuW(menu, MF_STRING, CopyDiagnostics,
+        tr(L"复制托盘诊断",L"Copy tray diagnostics"));
     AppendMenuW(menu, MF_STRING, Exit, tr(L"退出 LockLens", L"Exit LockLens"));
     SetMenuDefaultItem(menu, Open, FALSE);
     POINT pos;
@@ -101,6 +110,7 @@ void popup() {
     PostMessageW(tray, WM_NULL, 0, 0);
     DestroyMenu(menu);
     bool ok = true;
+    ui::window=tray;
     switch (cmd) {
     case Open: launch(); break;
     case Inspect: launch(lastExplorer); break;
@@ -117,6 +127,16 @@ void popup() {
             writeValue(runKey, L"LockLens", startup());
         break;
     case Context: ok = toggleMenu(installed); break;
+    case Diagnostics:
+        diagnostic=!diagnostic;
+        eventsSeen=launched=unresolved=0;
+        diagnosticStart=GetTickCount64();
+        break;
+    case CopyDiagnostics:
+        ui::copyText(L"LockLens tray\r\nsession_ms="+std::to_wstring(GetTickCount64()-diagnosticStart)+
+            L"\r\noperations_seen="+std::to_wstring(eventsSeen)+L"\r\ninspectors_started="+std::to_wstring(launched)+
+            L"\r\nnot_recognized="+std::to_wstring(unresolved));
+        break;
     case Exit: DestroyWindow(tray); break;
     }
     if (!ok) MessageBoxW(nullptr, tr(L"无法更新当前用户的设置。", L"Could not update your settings."),
@@ -130,32 +150,56 @@ bool explorerWindow(HWND h) {
            !wcscmp(name, L"Progman") || !wcscmp(name, L"WorkerW");
 }
 // UI Automation runs only in the short-lived inspector, never on the tray's event thread.
-bool openInterruptedDelete(HWND h,HWND source) {
+PendingWindow* bindOperation(HWND h) {
+    auto old=std::find_if(pending.begin(),pending.end(),[&](const auto& item){return item.dialog==h;});
+    DWORD ownerPid=0;
+    const DWORD ownerThread=GetWindowThreadProcessId(h,&ownerPid);
+    if (old!=pending.end()) {
+        if (old->pid==ownerPid && old->thread==ownerThread) return &*old;
+        pending.erase(old);
+    }
     wchar_t cls[64]{};
     GetClassNameW(h,cls,_countof(cls));
-    if (wcscmp(cls,L"OperationStatusWindow")) return false;
-    if (checking && checkedDialog==h) {
-        if (WaitForSingleObject(checking,0)==WAIT_TIMEOUT) return true;
-        DWORD code=0;
-        if (GetExitCodeProcess(checking,&code) && code==42) return false;
-    }
-    if (checking) { CloseHandle(checking); checking=nullptr; }
-    auto cmd=quoted()+tr(L" --zh",L" --en")+L" --operation "+std::to_wstring((UINT_PTR)h)+
+    if (wcscmp(cls,L"OperationStatusWindow")) return nullptr;
+    PendingWindow entry;
+    entry.dialog=h;
+    entry.pid=ownerPid;
+    entry.thread=ownerThread;
+    if (!entry.thread || !isExplorerProcess(entry.pid)) return nullptr;
+    const auto owner=GetAncestor(h,GA_ROOTOWNER);
+    entry.source=explorerWindow(owner)?owner:lastExplorer;
+    if (IsWindowVisible(entry.source))
+        entry.sourceThread=GetWindowThreadProcessId(entry.source,&entry.sourcePid);
+    if (diagnostic) ++eventsSeen;
+    pending.push_back(std::move(entry));
+    SetTimer(tray,3,250,nullptr);
+    return &pending.back();
+}
+bool openInterruptedDelete(PendingWindow& item) {
+    if (item.reported) return true;
+    DWORD pid=0;
+    HWND source=item.source;
+    if (!item.sourceThread || !IsWindowVisible(source) ||
+        GetWindowThreadProcessId(source,&pid)!=item.sourceThread || pid!=item.sourcePid)
+        source=nullptr;
+    auto cmd=quoted()+tr(L" --zh", L" --en")+L" --operation "+std::to_wstring((UINT_PTR)item.dialog)+
         L" "+std::to_wstring((UINT_PTR)source);
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(exePath.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi))
         return false;
     CloseHandle(pi.hThread);
-    checking=pi.hProcess;
-    checkedDialog=h;
-    SetTimer(tray,2,250,nullptr);
+    item.checker=std::make_shared<Handle>(pi.hProcess);
+    item.reported=true;
+    if (diagnostic) ++launched;
     return true;
 }
 void prompt(bool automatic=true) {
     HWND h = sourceDialog;
     if (!h || GetForegroundWindow() != h || !inUseTitle(h)) return;
-    if (automatic && openInterruptedDelete(h,lastExplorer)) return;
+    if (automatic) if (auto item=bindOperation(h)) {
+        if (openInterruptedDelete(*item)) return;
+    }
     RECT r{};
     MONITORINFO monitor{sizeof(monitor)};
     if (!GetWindowRect(h, &r) || !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &monitor)) return;
@@ -177,24 +221,7 @@ void CALLBACK titleChanged(HWINEVENTHOOK, DWORD, HWND h, LONG id, LONG, DWORD, D
 // their source at show time rather than consulting the next focused window.
 void CALLBACK shown(HWINEVENTHOOK,DWORD,HWND h,LONG object,LONG child,DWORD,DWORD) {
     if (!h || object!=OBJID_WINDOW || child!=CHILDID_SELF || GetAncestor(h,GA_ROOT)!=h) return;
-    wchar_t name[64]{};
-    GetClassNameW(h,name,_countof(name));
-    if (!wcscmp(name,L"CabinetWClass") || !wcscmp(name,L"ExploreWClass")) {
-        recentFolder=h;
-        return;
-    }
-    if (wcscmp(name,L"OperationStatusWindow")) return;
-    DWORD pid=0;
-    DWORD thread=GetWindowThreadProcessId(h,&pid);
-    if (!isExplorerProcess(pid)) return;
-    for (auto& job:pending) if (job.dialog==h) return;
-    HWND source=lastExplorer;
-    HWND owner=GetAncestor(h,GA_ROOTOWNER);
-    if (explorerWindow(owner)) source=owner;
-    if ((!source || !IsWindowVisible(source)) && IsWindowVisible(recentFolder))
-        source=recentFolder;
-    pending.push_back({h,source,pid,thread});
-    SetTimer(tray,3,250,nullptr);
+    bindOperation(h);
 }
 void CALLBACK foreground(HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DWORD) {
     if (!h || h == tip) return;
@@ -213,6 +240,7 @@ void CALLBACK foreground(HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DWORD)
     sourceDialog = h;
     HWND owner = GetAncestor(h, GA_ROOTOWNER);
     if (explorerWindow(owner)) lastExplorer = owner;
+    bindOperation(h);
     titleHook = SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, nullptr,
                                 titleChanged, pid, thread, WINEVENT_OUTOFCONTEXT);
     SetTimer(tray, 1, 180, nullptr);
@@ -256,21 +284,22 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
                 DWORD pid=0;
                 if (GetWindowThreadProcessId(job.dialog,&pid)!=job.thread || pid!=job.pid ||
                     !IsWindowVisible(job.dialog)) return true;
-                if (!inUseTitle(job.dialog)) job.reported=false;
-                else if (!job.reported) job.reported=openInterruptedDelete(job.dialog,job.source);
+                if (!inUseTitle(job.dialog)) {
+                    job.reported=false;
+                    job.checker.reset();
+                } else if (!job.reported) openInterruptedDelete(job);
+                else if (job.checker && WaitForSingleObject(job.checker->h,0)==WAIT_OBJECT_0) {
+                    DWORD code=0;
+                    if (GetExitCodeProcess(job.checker->h,&code) && code==42) {
+                        if (diagnostic) ++unresolved;
+                        if (job.dialog==sourceDialog) prompt(false);
+                    }
+                    job.checker.reset();
+                }
                 return false;
             }),pending.end());
             if (pending.empty()) KillTimer(h,3);
             else SetTimer(h,3,1000,nullptr);
-        }
-        if (w==2) {
-            if (checking && WaitForSingleObject(checking,0)==WAIT_TIMEOUT &&
-                GetForegroundWindow()==checkedDialog) return 0;
-            KillTimer(h,2);
-            if (checking && checkedDialog==sourceDialog) {
-                DWORD code=0;
-                if (GetExitCodeProcess(checking,&code) && code==42) prompt(false);
-            }
         }
         return 0;
     case WM_HOTKEY: {
@@ -286,7 +315,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (h == tray) {
             if (hook) UnhookWinEvent(hook);
             if (showHook) UnhookWinEvent(showHook);
-            if (checking) CloseHandle(checking);
+            pending.clear();
             if (titleHook) UnhookWinEvent(titleHook);
             if (hotkey) UnregisterHotKey(tray, 1);
             Shell_NotifyIconW(NIM_DELETE, &icon);
