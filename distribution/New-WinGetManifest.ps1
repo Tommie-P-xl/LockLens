@@ -22,10 +22,30 @@ $installers = foreach ($asset in $assets) {
   InstallerSha256: $hash
 "@
 }
+
 if (!$installers) { throw 'No published executables found' }
-@"
+$base = @"
 PackageIdentifier: $identifier
 PackageVersion: $Version
+"@
+@"
+$base
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.6.0
+"@ | Set-Content -LiteralPath (Join-Path $OutputDirectory "$identifier.yaml") -Encoding utf8
+@"
+$base
+InstallerType: portable
+Commands:
+- locklens
+Installers:
+$($installers -join [Environment]::NewLine)
+ManifestType: installer
+ManifestVersion: 1.6.0
+"@ | Set-Content -LiteralPath (Join-Path $OutputDirectory "$identifier.installer.yaml") -Encoding utf8
+@"
+$base
 PackageLocale: en-US
 Publisher: LockLens contributors
 PublisherUrl: https://github.com/Tommie-P-xl/LockLens
@@ -35,11 +55,6 @@ License: MIT
 LicenseUrl: https://github.com/Tommie-P-xl/LockLens/blob/v$Version/LICENSE
 ShortDescription: Inspect file usage and review blocked permanent deletions in Windows Explorer.
 ReleaseNotesUrl: $root/tag/v$Version
-InstallerType: portable
-Commands:
-- locklens
-Installers:
-$($installers -join [Environment]::NewLine)
-ManifestType: singleton
+ManifestType: defaultLocale
 ManifestVersion: 1.6.0
-"@ | Set-Content -LiteralPath (Join-Path $OutputDirectory "$identifier.yaml") -Encoding utf8
+"@ | Set-Content -LiteralPath (Join-Path $OutputDirectory "$identifier.locale.en-US.yaml") -Encoding utf8

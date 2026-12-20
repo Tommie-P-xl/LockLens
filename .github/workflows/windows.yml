@@ -72,7 +72,9 @@ jobs:
       - name: Prepare WinGet manifest
         shell: pwsh
         run: |
-          ./distribution/New-WinGetManifest.ps1 -Version ($env:GITHUB_REF_NAME.Substring(1)) -AssetDirectory ./dist -OutputDirectory ./dist
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          ./distribution/New-WinGetManifest.ps1 -Version $version -AssetDirectory ./dist -OutputDirectory ./build/winget
+          Compress-Archive -Path ./build/winget/*.yaml -DestinationPath "./dist/LockLens-$version-winget.zip"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
