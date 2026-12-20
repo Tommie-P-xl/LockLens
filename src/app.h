@@ -16,6 +16,14 @@
 #define ID_HINT 113
 #define ID_COLUMNS 114
 #define ID_EMPTY 115
+#define ID_ABORT 116
+#define ID_QUEUE 117
+#define ID_PROCESSES 118
+#define ID_ALL 119
+#define ID_NONE 120
+#define ID_SELECTED 121
+#define ID_CONFIRM 122
+#define ID_REVIEW 123
 #ifndef RC_INVOKED
 #include "scan.h"
 #include <shellapi.h>
@@ -35,5 +43,7 @@ inline bool darkMode() {
     return light == 0;
 }
 int runTray(bool silent);
+int runQueue(HWND source, HWND explorer);
+vector<wstring> selectedPaths(HWND explorer);
 wstring selectedPath(HWND explorer);
 #endif

@@ -13,9 +13,9 @@ pushd build
 set "opts=/nologo /std:c++17 /permissive- /EHsc /W4 /O1 /MT /utf-8 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /guard:cf"
 cl %opts% /c ..\src\scan.cpp || exit /b 1
 rc /nologo /i ..\src /fo app.res ..\src\app.rc || exit /b 1
-cl %opts% ..\src\app.cpp ..\src\tray.cpp scan.obj app.res /Fe:LockLens.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /DYNAMICBASE /NXCOMPAT /OPT:REF /OPT:ICF user32.lib shell32.lib ole32.lib oleaut32.lib uuid.lib gdi32.lib comctl32.lib || exit /b 1
+cl %opts% ..\src\app.cpp ..\src\tray.cpp ..\src\deletion.cpp ..\src\queue.cpp scan.obj app.res /Fe:LockLens.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /DYNAMICBASE /NXCOMPAT /OPT:REF /OPT:ICF user32.lib shell32.lib ole32.lib oleaut32.lib uuid.lib gdi32.lib comctl32.lib || exit /b 1
 if /i not "%~1"=="test" goto done
-cl %opts% ..\tests\smoke.cpp scan.obj /Fe:smoke.exe /link user32.lib || exit /b 1
+cl %opts% ..\tests\smoke.cpp scan.obj deletion.obj /Fe:smoke.exe /link user32.lib shell32.lib ole32.lib oleaut32.lib uuid.lib || exit /b 1
 smoke.exe || exit /b 1
 :done
 popd

@@ -33,6 +33,7 @@ struct Result {
 };
 struct Job {
     wstring path;
+    wstring preferredItem;
     std::atomic<bool> cancel{false};
     std::atomic<unsigned> count{0};
     Result result;

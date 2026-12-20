@@ -156,7 +156,11 @@ void scan(Job& job) {
                     owner.allowed = canClose(h.h, owner.image);
                 }
             }
-            if (!owner.hits || (conflict && !owner.conflict)) owner.example = path;
+            const auto preferred = [&](const wstring& value) {
+                return !job.preferredItem.empty() && !_wcsicmp(leaf(value).c_str(),job.preferredItem.c_str());
+            };
+            if (!owner.hits || (!preferred(owner.example) &&
+                (preferred(path) || (conflict && !owner.conflict)))) owner.example = path;
             owner.conflict |= conflict;
             ++owner.hits;
         }
@@ -223,7 +227,8 @@ Action closeOwner(const Owner& o, bool force) {
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) ||
         !ownersOf(o.example, attrs, ids) || std::find(ids.begin(), ids.end(), o.pid) == ids.end()
         || WaitForSingleObject(h.h, 0) != WAIT_TIMEOUT) return Action::Changed;
-    if (force) return TerminateProcess(h.h, 1) ? Action::Ended : Action::Denied;
+    if (force) return TerminateProcess(h.h, 1) && WaitForSingleObject(h.h,2000)==WAIT_OBJECT_0 ?
+        Action::Ended : Action::Denied;
     Windows w{o.pid};
     EnumWindows(mainWindow, reinterpret_cast<LPARAM>(&w));
     if (!w.first) return Action::NoWindow;

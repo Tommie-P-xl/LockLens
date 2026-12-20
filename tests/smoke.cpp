@@ -1,4 +1,4 @@
-#include "../src/scan.h"
+#include "../src/deletion.h"
 #include <cstdio>
 #include <filesystem>
 namespace fs = std::filesystem;
@@ -31,6 +31,17 @@ static int helper(const wchar_t* path, const wchar_t* ready) {
 #define CHECK(x) do { if (!(x)) { printf("Failed at line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 int wmain(int argc, wchar_t** argv) {
     if (argc == 3) return helper(argv[1],argv[2]);
+    CHECK(DeleteTask::permanent(L"正在从 示例 中删除 1 个项目 - 已中断 - 已完成 0%"));
+    CHECK(DeleteTask::permanent(L"正在删除 2 个项目"));
+    CHECK(DeleteTask::permanent(L"Deleting 1 item from Files - Interrupted - 0% complete"));
+    CHECK(DeleteTask::permanent(L"Deleting 1,200 items from Files"));
+    CHECK(DeleteTask::permanent(L"Permanently deleting 1 item"));
+    CHECK(!DeleteTask::permanent(L"Recycling 1 item from Downloads"));
+    CHECK(!DeleteTask::permanent(L"Moving 1 item from Deleting 1 item"));
+    CHECK(!DeleteTask::permanent(L"正在从 示例 中回收 1 个项目 - 已中断"));
+    CHECK(!DeleteTask::permanent(L"正在从 中删除 1 个项目 中回收 1 个项目"));
+    CHECK(!DeleteTask::permanent(L"正在复制 10 个项目"));
+    CHECK(!DeleteTask::permanent(L"File In Use"));
     wstring key = L"LockLensTest-" + std::to_wstring(GetCurrentProcessId());
     DWORD session;
     CHECK(ProcessIdToSessionId(GetCurrentProcessId(), &session));
@@ -40,6 +51,30 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(fs::create_directory(dir));
     fs::path file = dir / L"demo.txt";
     { Handle f(CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr)); CHECK(f); }
+    DeleteTask original, unrelated, folder;
+    original.original.item=L"demo.txt";
+    original.original.summary=L"正在从 测试 space 中删除 1 个项目 - 已中断";
+    unrelated.original.item=L"demo.txt";
+    unrelated.original.summary=L"Deleting 1 item from Unrelated - Interrupted";
+    folder.original.item=L"demo.txt";
+    folder.original.summary=L"Deleting 2 items from "+key+L" - Interrupted";
+    Target checked, parent;
+    CHECK(checked.capture(file.wstring()) && parent.capture(dir.wstring()));
+    CHECK(!unrelated.accepts(checked));
+    CHECK(original.accepts(checked) && folder.accepts(parent));
+    CHECK(original.itemCount()==1 && folder.itemCount()==2);
+    unrelated.original.summary=L"正在从 文档 - 2026 中删除 1,023 个项目 - 已完成 12%";
+    CHECK(unrelated.itemCount()==1023);
+    unrelated.original.summary=L"Deleting 12 items from Downloads 2026 - Interrupted";
+    CHECK(unrelated.itemCount()==12);
+    CHECK(checked.unchanged() && parent.overlaps(checked));
+    CHECK(original.matches(file.wstring()) && !original.current() && !original.cancel());
+    fs::path moved=dir / L"other.txt";
+    fs::rename(file,moved);
+    { Handle f(CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr)); CHECK(f); }
+    CHECK(!checked.unchanged() && !checked.erase() && fs::exists(file));
+    fs::remove(moved);
+    puts("PASS: delete vs recycle, source verification, folder match, changed file identity, stale task.");
     Job absent;
     absent.path = (base / L"missing").wstring();
     scan(absent);
@@ -125,7 +160,14 @@ int wmain(int argc, wchar_t** argv) {
         for (auto& owner : again.result.owners) CHECK(owner.pid != pi.dwProcessId);
         CHECK(fs::exists(file));
     }
-    fs::remove(file);
+    auto sibling=dir / L"keep.txt";
+    { Handle f(CreateFileW(sibling.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr)); CHECK(f); }
+    Target fresh, kept;
+    CHECK(fresh.capture(file.wstring()) && kept.capture(sibling.wstring()));
+    CHECK(!fresh.overlaps(kept) && parent.overlaps(kept));
+    CHECK(fresh.erase() && !fs::exists(file) && kept.unchanged());
+    CHECK(!fresh.erase() && kept.unchanged());
+    fs::remove(sibling);
     fs::remove(dir);
     fs::remove(base);
     puts(session ? "PASS: multiple users, file, directory, recursion, cancel, stale PID, released handle, graceful and forced close."

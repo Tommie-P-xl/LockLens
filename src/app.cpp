@@ -308,7 +308,10 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE, PWSTR, int) {
     if (argc > first && (!wcscmp(args[first], L"--light") || !wcscmp(args[first], L"--dark")))
         themeOverride = !wcscmp(args[first++], L"--dark");
     wstring arg = argc > first ? args[first] : L"";
-    HWND explorer = arg == L"--selection" && argc > first+1 ?
+    bool operation=arg==L"--operation" && argc==first+3;
+    HWND source=operation ? (HWND)_wcstoui64(args[first+1],nullptr,10) : nullptr;
+    HWND explorer = operation ? (HWND)_wcstoui64(args[first+2],nullptr,10) :
+        arg == L"--selection" && argc > first+1 ?
         reinterpret_cast<HWND>(_wcstoui64(args[first+1], nullptr, 10)) : nullptr;
     bool multiple = argc>first+1 && arg!=L"--selection";
     LocalFree(args);
@@ -320,6 +323,11 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE, PWSTR, int) {
     INITCOMMONCONTROLSEX initControls{sizeof(initControls), ICC_LISTVIEW_CLASSES};
     InitCommonControlsEx(&initControls);
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (operation) {
+        int code=runQueue(source,explorer);
+        if (SUCCEEDED(hr)) CoUninitialize();
+        return code;
+    }
     if (explorer) path = selectedPath(explorer);
     missingSelection = multiple || (arg==L"--selection" && path.empty());
     auto ret = DialogBoxParamW(module, MAKEINTRESOURCEW(ID_PANEL), nullptr, dialog, (LPARAM)&path);

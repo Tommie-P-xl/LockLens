@@ -1,0 +1,44 @@
+#pragma once
+#include "app.h"
+#include <UIAutomation.h>
+
+bool isExplorerProcess(DWORD pid);
+bool inUseTitle(HWND hwnd);
+
+// A target survives the cancellation of its parent Explorer operation.
+struct Target {
+    wstring path;
+    FILE_ID_INFO identity{};
+    bool folder = false;
+    bool capture(const wstring& candidate);
+    bool unchanged() const;
+    bool erase() const;
+    bool overlaps(const Target& other) const;
+};
+
+// Bind only to Explorer's interrupted delete tile. Retrying a whole tile is
+// unsafe when the user checks a subset, so only cancellation is exposed.
+struct DeleteTask {
+    struct Buttons {
+        ComPtr<IUIAutomationElement> tile, retry, cancel, name;
+        wstring summary, item;
+        bool applyAll = false;
+    };
+    HWND dialog = nullptr;
+    DWORD pid = 0, thread = 0;
+    Buttons original;
+    ComPtr<IUIAutomation> automation;
+    bool detached = false;
+    int index=0, tiles=0;
+    bool attach(HWND h, int ordinal=0);
+    size_t itemCount() const;
+    bool accepts(const Target& candidate) const;
+    bool matches(const wstring& path) const;
+    bool current();
+    bool cancel();
+    static bool permanent(const wstring& summary);
+private:
+    bool read(Buttons& view);
+    bool findTile(ComPtr<IUIAutomationElement>& found);
+    bool same(const Buttons& view);
+};

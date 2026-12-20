@@ -22,14 +22,33 @@
 
 <p align="center"><img src="docs/english.png" width="749" alt="A demo process, its PID, a file conflict and the two close actions"></p>
 
-## When a file is in use
+## When Shift + Delete is blocked
+
+Run the tray app and use Explorer as usual. Supported English and Chinese permanent deletion conflicts open a shared queue. Successful deletions and Recycle Bin operations leave the queue closed.
+
+1. Check individual items, select all or clear the selection. A single initial target is checked by default. Later arrivals are added unchecked.
+2. Select a name to inspect its full path and choose the processes to end. Save your work. A process can be shared with unchecked files.
+3. Review the exact paths and processes before confirming.
+
+| Action | Result |
+| --- | --- |
+| Cancel delete | Keep the checked files and processes. |
+| End processes only | Keep the files. Retry Shift + Delete manually when ready. |
+| End and delete permanently | End checked processes, verify the targets again and permanently delete checked items. If no process remains, confirm deletion alone. |
+
+> [!IMPORTANT]
+> A partial action stops the original Explorer batch before handling checked targets. Unchecked items remain in the queue. Folder deletion includes its contents. Cancellation cannot restore previously deleted items. Closing the queue leaves any still-active Explorer dialogs for manual handling.
+
+The queue depends on recognizable Explorer dialogs and a verifiable selection. It does not intercept command-line or third-party deletion. Right-click the tray icon to see the current **Start with Windows** status.
+
+## Manual inspection
 
 1. **Check the path.** Look for the LockLens button beside supported English or Chinese Explorer dialogs. You can also open the inspector, drop an item on it or paste a path and press Enter.
 2. **Identify the app.** Check the process name, PID, executable path and example item. Select a row if several processes appear. Folder scans include the directory and its contents and can be cancelled.
 3. **Save your work.** Try **Close app** first. Respond to any save prompts. After the results refresh, retry the original operation in Explorer.
 
 > [!WARNING]
-> **Force quit** ends the entire process and may lose unsaved work. LockLens asks for confirmation and rechecks process identity and file usage. It never deletes your files.
+> **Force quit** ends the entire process and may lose unsaved work. LockLens asks for confirmation and rechecks process identity and file usage. The manual inspector does not delete files.
 
 | Result | What it means |
 | --- | --- |
@@ -53,7 +72,7 @@ Exit the tray and any inspector windows before replacing the EXE. Before moving 
 <details>
 <summary><b>Privacy, scope and fallback options</b></summary>
 
-The tray responds to desktop events and waits for user action before scanning. No scan history or telemetry is collected. Windows may contact a server when accessing network paths.
+The tray responds to desktop events. It scans on request or when a supported permanent deletion conflict is detected. The queue stays in memory. No scan history or telemetry is collected. Windows may contact a server when accessing network paths.
 
 The dialog button depends on the window class and title and uses the last active Explorer selection. Verify the path before acting. If the shortcut is taken or the selection is unavailable, use drag and drop.
 

@@ -213,7 +213,7 @@ inline void layout() {
     lf.lfHeight = -px(22);
     lf.lfWeight = FW_BOLD;
     title = CreateFontIndirectW(&lf);
-    for (int id=ID_TITLE; id<=ID_HINT; ++id)
+    for (int id=ID_TITLE; id<=ID_ABORT; ++id)
         SendDlgItemMessageW(window,id,WM_SETFONT,(WPARAM)(id==ID_TITLE?title:id==ID_INFO?bold:body),TRUE);
     for (auto font : {oldTitle,oldBody,oldBold}) if (font) DeleteObject(font);
     RECT rect{};

@@ -1,4 +1,5 @@
 #include "appearance.h"
+#include "deletion.h"
 #include <exdisp.h>
 #include <shlguid.h>
 #include <strsafe.h>
@@ -11,7 +12,12 @@ constexpr wchar_t folderKey[] = L"Software\\Classes\\Directory\\shell\\LockLens"
 constexpr UINT trayEvent = WM_APP+1;
 enum { Open = 1, Inspect, Startup, Context, Exit, Prompt };
 HWND tray, tip, button, lastExplorer, sourceDialog;
-HWINEVENTHOOK hook, titleHook;
+HANDLE checking = nullptr;
+HWND checkedDialog = nullptr;
+HWINEVENTHOOK hook, titleHook, showHook;
+HWND recentFolder;
+struct PendingWindow { HWND dialog, source; ULONGLONG expires; };
+vector<PendingWindow> pending;
 UINT taskbar;
 bool hotkey;
 NOTIFYICONDATAW icon{};
@@ -64,15 +70,22 @@ void launch(HWND source = nullptr) {
 }
 void popup() {
     HMENU menu = CreatePopupMenu();
-    bool automatic = readValue(runKey,L"LockLens") == startup();
+    bool automatic = !_wcsicmp(readValue(runKey,L"LockLens").c_str(),startup().c_str());
+    DWORD approval[16]{}, bytes=sizeof(approval);
+    bool blocked = automatic && RegGetValueW(HKEY_CURRENT_USER,
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
+        L"LockLens", RRF_RT_REG_BINARY, nullptr, approval, &bytes)==ERROR_SUCCESS &&
+        bytes>=sizeof(DWORD) && (approval[0] & 1u);
     bool installed = menuOn(fileKey) || menuOn(folderKey);
     AppendMenuW(menu, MF_STRING, Open, tr(L"打开检测窗口",L"Open inspector"));
     wstring entry = tr(L"检测资源管理器选中项",L"Inspect Explorer selection");
     if (hotkey) entry += L"\tCtrl+Alt+F10";
     AppendMenuW(menu, MF_STRING | (IsWindow(lastExplorer) ? 0 : MF_GRAYED), Inspect, entry.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (automatic ? MF_CHECKED : 0), Startup,
-        tr(L"开机自启", L"Start with Windows"));
+    AppendMenuW(menu, MF_STRING | (automatic && !blocked ? MF_CHECKED : 0), Startup,
+        blocked ? tr(L"开机自启 · 系统已禁用…",L"Start with Windows · Disabled by system…") :
+        automatic ? tr(L"开机自启 · 已开启", L"Start with Windows · On") :
+                    tr(L"开机自启 · 已关闭", L"Start with Windows · Off"));
     AppendMenuW(menu, MF_STRING | (installed ? MF_CHECKED : 0), Context,
         tr(L"添加到右键菜单",L"Add to Explorer context menu"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -90,6 +103,13 @@ void popup() {
     case Open: launch(); break;
     case Inspect: launch(lastExplorer); break;
     case Startup:
+        if (blocked) {
+            auto answer=MessageBoxW(tray,tr(L"Windows 已禁用此启动项。是否打开启动应用设置？选择“否”将移除本程序的启动项。",
+                L"Windows disabled this entry. Open Startup Apps? Choose No to remove the entry."),
+                L"LockLens",MB_YESNOCANCEL|MB_ICONINFORMATION);
+            if (answer==IDYES) ShellExecuteW(nullptr,L"open",L"ms-settings:startupapps",nullptr,nullptr,SW_SHOWNORMAL);
+            if (answer!=IDNO) break;
+        }
         ok = automatic ? RegDeleteKeyValueW(HKEY_CURRENT_USER, runKey,L"LockLens") == ERROR_SUCCESS :
             writeValue(runKey, L"LockLens", startup());
         break;
@@ -106,18 +126,33 @@ bool explorerWindow(HWND h) {
     return !wcscmp(name, L"CabinetWClass") || !wcscmp(name, L"ExploreWClass") ||
            !wcscmp(name, L"Progman") || !wcscmp(name, L"WorkerW");
 }
-bool inUse(HWND h) {
-    wchar_t title[180]{};
-    GetWindowTextW(h, title, _countof(title));
-    for (auto expected : {L"文件正在使用", L"文件夹正在使用", L"正在使用文件", L"正在使用文件夹",
-            L"文件使用中", L"文件夹使用中", L"檔案正在使用中", L"資料夾正在使用中",
-            L"File In Use", L"Folder In Use", L"Files In Use", L"File Is In Use"})
-        if (!_wcsicmp(title, expected)) return true;
-    return false;
+// UI Automation runs only in the short-lived inspector, never on the tray's event thread.
+bool openInterruptedDelete(HWND h,HWND source) {
+    wchar_t cls[64]{};
+    GetClassNameW(h,cls,_countof(cls));
+    if (wcscmp(cls,L"OperationStatusWindow")) return false;
+    if (checking && checkedDialog==h) {
+        if (WaitForSingleObject(checking,0)==WAIT_TIMEOUT) return true;
+        DWORD code=0;
+        if (GetExitCodeProcess(checking,&code) && code==42) return false;
+    }
+    if (checking) { CloseHandle(checking); checking=nullptr; }
+    auto cmd=quoted()+tr(L" --zh",L" --en")+L" --operation "+std::to_wstring((UINT_PTR)h)+
+        L" "+std::to_wstring((UINT_PTR)source);
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exePath.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi))
+        return false;
+    CloseHandle(pi.hThread);
+    checking=pi.hProcess;
+    checkedDialog=h;
+    SetTimer(tray,2,250,nullptr);
+    return true;
 }
-void prompt() {
+void prompt(bool automatic=true) {
     HWND h = sourceDialog;
-    if (!h || GetForegroundWindow() != h || !inUse(h)) return;
+    if (!h || GetForegroundWindow() != h || !inUseTitle(h)) return;
+    if (automatic && openInterruptedDelete(h,lastExplorer)) return;
     RECT r{};
     MONITORINFO monitor{sizeof(monitor)};
     if (!GetWindowRect(h, &r) || !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &monitor)) return;
@@ -132,12 +167,33 @@ void prompt() {
 }
 void CALLBACK titleChanged(HWINEVENTHOOK, DWORD, HWND h, LONG id, LONG, DWORD, DWORD) {
     if (h != sourceDialog || id != OBJID_WINDOW) return;
-    if (inUse(h)) prompt();
+    if (inUseTitle(h)) SetTimer(tray,1,180,nullptr);
     else ShowWindow(tip, SW_HIDE);
+}
+// Operation windows can appear without ever owning the foreground. Remember
+// their source at show time rather than consulting the next focused window.
+void CALLBACK shown(HWINEVENTHOOK,DWORD,HWND h,LONG object,LONG child,DWORD,DWORD) {
+    if (!h || object!=OBJID_WINDOW || child!=CHILDID_SELF || GetAncestor(h,GA_ROOT)!=h) return;
+    wchar_t name[64]{};
+    GetClassNameW(h,name,_countof(name));
+    if (!wcscmp(name,L"CabinetWClass") || !wcscmp(name,L"ExploreWClass")) {
+        recentFolder=h;
+        return;
+    }
+    if (wcscmp(name,L"OperationStatusWindow")) return;
+    DWORD pid=0;
+    GetWindowThreadProcessId(h,&pid);
+    if (!isExplorerProcess(pid)) return;
+    for (auto& job:pending) if (job.dialog==h) return;
+    HWND source=lastExplorer;
+    if ((!source || source==GetShellWindow() || !IsWindowVisible(source)) && IsWindowVisible(recentFolder))
+        source=recentFolder;
+    pending.push_back({h,source,GetTickCount64()+4000});
+    if (pending.size()==1) SetTimer(tray,3,250,nullptr);
 }
 void CALLBACK foreground(HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DWORD) {
     if (!h || h == tip) return;
-    if (h == sourceDialog && IsWindowVisible(tip) && inUse(h)) return;
+    if (h == sourceDialog && IsWindowVisible(tip) && inUseTitle(h)) return;
     ShowWindow(tip, SW_HIDE);
     KillTimer(tray, 1);
     if (titleHook) { UnhookWinEvent(titleHook); titleHook = nullptr; }
@@ -148,8 +204,7 @@ void CALLBACK foreground(HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DWORD)
     if (wcscmp(name, L"#32770") && wcscmp(name, L"OperationStatusWindow")) return;
     DWORD pid = 0;
     DWORD thread = GetWindowThreadProcessId(h, &pid);
-    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));
-    if (!process || _wcsicmp(leaf(processPath(process.h)).c_str(), L"explorer.exe")) return;
+    if (!isExplorerProcess(pid)) return;
     sourceDialog = h;
     HWND owner = GetAncestor(h, GA_ROOTOWNER);
     if (explorerWindow(owner)) lastExplorer = owner;
@@ -187,7 +242,27 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_COMMAND:
         if (LOWORD(w) == Prompt) { ShowWindow(tip, SW_HIDE); launch(lastExplorer); }
         return 0;
-    case WM_TIMER: KillTimer(h, 1); prompt(); return 0;
+    case WM_TIMER:
+        if (w==1) { KillTimer(h,1); prompt(); }
+        if (w==3) {
+            pending.erase(std::remove_if(pending.begin(),pending.end(),[](auto& job) {
+                if (!IsWindow(job.dialog) || GetTickCount64()>job.expires) return true;
+                if (!IsWindowVisible(job.dialog) || !inUseTitle(job.dialog)) return false;
+                openInterruptedDelete(job.dialog,job.source);
+                return true;
+            }),pending.end());
+            if (pending.empty()) KillTimer(h,3);
+        }
+        if (w==2) {
+            if (checking && WaitForSingleObject(checking,0)==WAIT_TIMEOUT &&
+                GetForegroundWindow()==checkedDialog) return 0;
+            KillTimer(h,2);
+            if (checking && checkedDialog==sourceDialog) {
+                DWORD code=0;
+                if (GetExitCodeProcess(checking,&code) && code==42) prompt(false);
+            }
+        }
+        return 0;
     case WM_HOTKEY: {
         auto front = GetForegroundWindow();
         launch(explorerWindow(front) ? front : front == sourceDialog ? lastExplorer : nullptr);
@@ -200,6 +275,8 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_DESTROY:
         if (h == tray) {
             if (hook) UnhookWinEvent(hook);
+            if (showHook) UnhookWinEvent(showHook);
+            if (checking) CloseHandle(checking);
             if (titleHook) UnhookWinEvent(titleHook);
             if (hotkey) UnregisterHotKey(tray, 1);
             Shell_NotifyIconW(NIM_DELETE, &icon);
@@ -244,15 +321,16 @@ int runTray(bool silent) {
     if (!Shell_NotifyIconW(NIM_ADD, &icon) && !silent) { launch(); return 1; }
     hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foreground,
                            0, 0, WINEVENT_OUTOFCONTEXT);
+    showHook=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_SHOW,nullptr,shown,0,0,
+                             WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
     foreground(nullptr, 0, GetForegroundWindow(), 0,0,0,0);
     MSG msg;
     while (GetMessageW(&msg,nullptr,0,0)>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     return 0;
 }
 
-// Resolve the active Explorer view only when the user requests it. A missing,
-// virtual or ambiguous selection leaves the inspector empty.
-wstring selectedPath(HWND explorer) {
+// Never silently discard members of a mixed or virtual selection.
+vector<wstring> selectedPaths(HWND explorer) {
     if (!explorerWindow(explorer)) return {};
     ComPtr<IShellWindows> windows;
     if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&windows)))) return {};
@@ -281,7 +359,6 @@ wstring selectedPath(HWND explorer) {
         ComPtr<IShellView> view;
         ComPtr<IFolderView2> folder;
         ComPtr<IShellItemArray> items;
-        ComPtr<IShellItem> item;
         HWND viewHwnd;
         DWORD n;
         if (FAILED(disp.As(&services)) ||
@@ -289,13 +366,21 @@ wstring selectedPath(HWND explorer) {
             FAILED(browser->QueryActiveShellView(&view)) || FAILED(view->GetWindow(&viewHwnd)) ||
             !IsWindowVisible(viewHwnd) || FAILED(view.As(&folder)) ||
             FAILED(folder->GetSelection(FALSE, &items)) || !items ||
-            FAILED(items->GetCount(&n)) || n != 1 || FAILED(items->GetItemAt(0, &item))) continue;
-        PWSTR name = nullptr;
-        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &name))) {
-            wstring path(name);
+            FAILED(items->GetCount(&n)) || !n) continue;
+        vector<wstring> paths;
+        for (DWORD j=0;j<n;++j) {
+            ComPtr<IShellItem> item;
+            PWSTR name=nullptr;
+            if (FAILED(items->GetItemAt(j,&item)) ||
+                FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&name)) || !name) return {};
+            paths.emplace_back(name);
             CoTaskMemFree(name);
-            return path;
         }
+        return paths;
     }
     return {};
+}
+wstring selectedPath(HWND explorer) {
+    auto paths=selectedPaths(explorer);
+    return paths.size()==1 ? paths.front() : L"";
 }

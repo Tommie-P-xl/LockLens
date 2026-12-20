@@ -21,14 +21,14 @@ function New-LockLensPackage([string]$Suffix, [string[]]$Entries) {
     Move-Item -LiteralPath $temp -Destination $path -Force
     return $path
 }
-$common = @('LICENSE','README.md','README.en.md','docs/banner.svg','docs/light.png','docs/dark.png','docs/english.png')
+$common = @('LICENSE','README.md','README.en.md','docs/banner.svg','docs/light.png','docs/dark.png','docs/english.png','docs/queue.png')
 $binary = Join-Path $out 'LockLens.exe'
 Copy-Item -LiteralPath .\build\LockLens.exe -Destination $binary -Force
 $portable = New-LockLensPackage 'windows-x64' ($common + @('build/LockLens.exe'))
 $source = New-LockLensPackage 'source' ($common + @(
     '.gitignore','.github/workflows/windows.yml','build.cmd','package.ps1',
     'src/app.cpp','src/app.h','src/app.rc','src/app.manifest','src/locklens.ico','src/appearance.h',
-    'src/scan.cpp','src/scan.h','src/tray.cpp','tests/smoke.cpp'))
+    'src/scan.cpp','src/scan.h','src/tray.cpp','src/deletion.cpp','src/deletion.h','src/queue.cpp','tests/smoke.cpp'))
 $lines = foreach ($file in @($binary,$portable,$source)) {
     $hash = Get-FileHash -LiteralPath $file -Algorithm SHA256
     '{0}  {1}' -f $hash.Hash.ToLowerInvariant(), [IO.Path]::GetFileName($file)

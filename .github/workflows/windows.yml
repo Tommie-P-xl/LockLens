@@ -57,9 +57,13 @@ jobs:
 
           下载 **LockLens.exe** 即可使用。把文件或文件夹拖到 EXE 上检测。双击启动托盘后，在资源管理器中选中一项，按 **Ctrl + Alt + F10**。
 
-          窗口跟随系统明暗主题。右击托盘图标可开启右键菜单和开机自启。强制结束前请保存工作。
+          **永久删除队列**　托盘运行时，资源管理器永久删除遇到占用可自动打开窗口。支持实时追加、逐项勾选、全选、取消删除、仅结束进程和结束进程并永久删除。右击托盘图标可查看开机自启状态。
+
+          请先保存工作。部分选择会停止原批次，未选项目保留在队列里。永久删除文件夹包括其内容，已删除的项目无法恢复。
 
           **Quick start** — Download **LockLens.exe** and drop a file or folder onto it. Double-click for silent tray mode. Select one Explorer item and press **Ctrl + Alt + F10**.
+
+          When a permanent deletion is blocked, check individual items or select all in the live queue. Cancel, end processes only, or end and permanently delete. Partial actions stop the original batch. Unchecked items remain in the queue. Save your work first.
 
           The Windows ZIP includes the executable, license and documentation. The executable is unsigned. See **SHA256SUMS.txt** for checksums.
           NOTES
