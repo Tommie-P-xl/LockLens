@@ -59,7 +59,7 @@ static bool canClose(HANDLE h, const wstring& image) {
     for (auto p : {L"explorer.exe", L"winlogon.exe", L"csrss.exe", L"wininit.exe",
                    L"services.exe", L"svchost.exe", L"lsass.exe", L"smss.exe",
                    L"dwm.exe", L"fontdrvhost.exe", L"sihost.exe", L"taskhostw.exe",
-                   L"StartMenuExperienceHost.exe", L"ShellExperienceHost.exe", L"LockLens.exe"})
+                   L"StartMenuExperienceHost.exe", L"ShellExperienceHost.exe", L"LockLens.exe", L"LockLens-arm64.exe"})
         if (!_wcsicmp(name.c_str(), p)) return false;
     BYTE self[SECURITY_MAX_SID_SIZE], target[SECURITY_MAX_SID_SIZE];
     return userSid(GetCurrentProcess(), self) && userSid(h, target) && EqualSid(self, target);
