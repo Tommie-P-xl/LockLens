@@ -12,21 +12,37 @@
 <h3 align="center">Find the app keeping a Windows file or folder in use.</h3>
 <p align="center">Single executable · Silent tray · System light and dark themes · English and Chinese</p>
 <p align="center">
-  <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest/download/LockLens.exe"><strong>Download LockLens.exe</strong></a>
+  <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest/download/LockLens.exe"><strong>Download the latest LockLens.exe</strong></a>
   &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/latest">Portable ZIP and checksums</a>
+  &nbsp; · &nbsp; <a href="https://github.com/Tommie-P-xl/LockLens/releases/tag/v1.3.0">v1.3.0 release notes</a>
   &nbsp; · &nbsp; <a href="README.md">简体中文</a>
 </p>
 
 **One-time scan** — Drop one file or folder onto `LockLens.exe`. Close the inspector when you finish.<br>
 **Keep it handy** — Double-click the EXE for silent tray mode. Select one item in Explorer and press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F10</kbd>.
 
-<p align="center"><img src="docs/english.png" width="749" alt="A demo process, its PID, a file conflict and the two close actions"></p>
+<p align="center"><img src="docs/english.png" width="931" alt="A demo process, its PID, a file conflict and the two close actions"></p>
 
 ## Several locked files in one folder
 
-Once Explorer reports the first lock and LockLens can verify the selected folder, it scans the remaining tree. There is no need to skip files one by one. Open **Usage details** for the full paths, process names and PIDs. A count of **Conflicts 2 / 3** means two of three open paths had a delete-sharing conflict. Files with the same name in different folders are listed separately. A shared process is ended only once.
+Once Explorer reports the first lock and LockLens can verify the selected folder, it scans the remaining tree. There is no need to skip files one by one. Each row shows one file, its folder, process names, PIDs and status. Files sharing a process appear together, sorted by file name within each group. Files with the same name in different folders are listed separately. A shared process is ended only once.
 
-To check before deleting, select one or more items in Explorer or on the desktop and choose **Review selection before deleting…** from the tray menu. This separate window starts with no items checked. Stop other deletion tasks first. The details list is read-only. Checking a folder for deletion includes all its contents.
+### Conflict or In use?
+
+<p align="center"><img src="docs/review-en.png" width="931" alt="Six open files, five conflicts and two checked rows. Timeline.pdf is in use."></p>
+
+All six files are open. Windows reported five conflicts. **Selected 2 / 6** counts the two files you checked.
+
+| Status | What LockLens found | What to try |
+| --- | --- | --- |
+| **Conflict** | Windows reported a sharing violation when LockLens requested delete access. | Save your work, close the document, then press F5 to check again. |
+| **In use** | An app has the file open. The check did not report a sharing violation. | Try deleting the file in Explorer before ending a process. |
+
+The same process has both `Research notes.pdf` and `Timeline.pdf` open, but only the first has a conflict. A conflict applies to a path. When multiple processes share that path, the check cannot identify which one blocks deletion. A folder can also count as a conflict.
+
+The check does not delete anything. Permissions and other restrictions can still prevent deletion. Resize the window as needed. Highlighting and clicks extend to the right edge of the table and adjust when the scrollbar appears.
+
+To check before deleting, select one or more items in Explorer or on the desktop and choose **Review selection before deleting…** from the tray menu. This separate window starts with no items checked. Stop other deletion tasks first. The list shows open paths within a folder. Other contents are kept.
 
 ## When permanent deletion is blocked
 
@@ -34,8 +50,8 @@ Run the tray app and use Explorer as usual. Supported English and Chinese perman
 
 LockLens checks the Explorer operation, so Shift + Delete, a permanent delete menu command or a direct deletion that bypasses the Recycle Bin can all work if the same supported dialog appears. Visible background operations remain monitored even during long deletes. Drives without a Recycle Bin, oversized items, virtual folders and remote paths depend on the actual dialog and the availability of a verifiable selection. Emptying the Recycle Bin is unsupported.
 
-1. Check individual items, select all or clear the selection. A single initial target is checked by default. Later arrivals are added unchecked.
-2. Select a name and open **Usage details** to review paths and processes. A single eligible process is preselected only when a conflict is detected. Save your work. A process can be shared with unchecked files.
+1. Use the header checkbox to select or clear all rows. A dash indicates a partial selection. Space toggles the current row. Only a single initial file is preselected in an automatic queue. Later arrivals and newly discovered descendants start unchecked.
+2. Click a file for its full path. Click the process column to choose which processes to end. A single eligible process is preselected only when a conflict is detected. Save your work. A process can be shared with unchecked files.
 3. Review the exact paths and processes before confirming.
 
 | Action | Result |
@@ -45,7 +61,7 @@ LockLens checks the Explorer operation, so Shift + Delete, a permanent delete me
 | End and delete permanently | End checked processes, verify the targets again and permanently delete checked items. If no process remains, confirm deletion alone. |
 
 > [!IMPORTANT]
-> A partial action stops the original Explorer batch before handling checked targets. Unchecked items remain in the queue. Folder deletion includes its contents. Cancellation cannot restore previously deleted items. Closing the queue leaves any still-active Explorer dialogs for manual handling.
+> A partial action stops the original Explorer batch before handling checked targets. Unchecked items remain in the queue. Only explicitly checked files and empty folders can be deleted. Cancellation cannot restore previously deleted items. Closing the queue leaves any still-active Explorer dialogs for manual handling.
 
 The queue depends on recognizable Explorer dialogs and a verifiable selection. It does not intercept command-line or third-party deletion. Right-click the tray icon to see the current **Start with Windows** status.
 
@@ -54,12 +70,12 @@ The queue depends on recognizable Explorer dialogs and a verifiable selection. I
 LockLens uses the current Windows locations of Desktop, Downloads, Documents, Pictures, Music, Videos and other known folders, including redirected folders and English, Simplified Chinese and Traditional Chinese names.
 
 - **View only** explains why the path or file identity could not be confirmed. A candidate path may still show processes, PIDs and usage details. Check the full path. A name match alone never permits process termination or deletion.
-- **Unknown path** can show the original Explorer message when available. Reselect the original target and click **Rescan** to try again. Recovered candidates remain view-only. Cancel the old task and start a new deletion to verify the original selection.
+- **Unknown path** can show the original Explorer message when available. Reselect the original target and press F5 or right-click and choose **Rescan** to try again. Recovered candidates remain view-only. Cancel the old task and start a new deletion to verify the original selection.
 
 ## Manual inspection
 
 1. **Check the path.** Look for the LockLens button beside supported English or Chinese Explorer dialogs. You can also open the inspector, drop an item on it or paste a path and press Enter.
-2. **Identify the app.** Check the process name, PID, executable path and example item. Select a row if several processes appear. Folder scans include the directory and its contents and can be cancelled.
+2. **Identify the app.** Select a file, then click the process column if more than one app is using it. Press Ctrl+C to copy the file and process details. Folder scans include the directory and its contents and can be cancelled.
 3. **Save your work.** Try **Close app** first. Respond to any save prompts. After the results refresh, retry the original operation in Explorer.
 
 > [!WARNING]
@@ -67,26 +83,24 @@ LockLens uses the current Windows locations of Desktop, Downloads, Documents, Pi
 
 | Result | What it means |
 | --- | --- |
-| Conflict | A delete-access probe returned a sharing violation. Several apps can share a file and only some may prevent deletion. |
-| In use | The app has the target open but may allow deletion. Try the original operation first. |
 | Partial scan | Some items could not be checked. Review permissions or try a narrower path. |
 | Disabled actions | Select a process first. Critical processes, Explorer, other users and unverified processes are view-only. |
 
 ## System resource usage
 
-**The idle tray used about 11.3 MiB of working set in a local test.** It reacts to window events without periodically scanning drives. Manual scans run in a separate process that exits when the inspector closes.
+**The idle tray used about 12.1 MiB of working set in a local test.** It reacts to window events without periodically scanning drives. Manual scans run in a separate process that exits when the inspector closes.
 
-| Local v1.2.1 test | Working set | Private bytes | Average CPU across the system | Observation or elapsed time |
+| Local v1.3.0 test | Working set | Private bytes | Average CPU across the system | Observation or elapsed time |
 | --- | ---: | ---: | ---: | ---: |
-| Idle tray only | ~11.3 MiB | ~1.8–1.9 MiB | Near 0% | 60 seconds |
-| Manual scan of 500 files, inspector only | ~16.3 MiB peak | ~2.7 MiB sampled peak | ~6.2% | 13.6–14.2 seconds |
+| Idle tray only | ~12.1 MiB | ~1.8–2.0 MiB | Near 0% | 60 seconds |
+| Manual scan of 500 files, inspector only | ~17.0 MiB peak | ~2.7 MiB sampled peak | ~6.1% | 15.5–16.1 seconds |
 
 <details>
 <summary>Test conditions and larger folders</summary>
 
 Windows 11 x64, 16 logical processors, local NTFS. The idle test sampled once per second with no measurable CPU time increase. Three scans of 500 small files in one folder, five held open by helper processes, were timed from inspector launch to results. Sampling was approximately every 20 ms. The inspector used roughly one logical processor. Its figures exclude the tray and helpers.
 
-Working set includes resident pages that can be shared. Private bytes measure committed private memory. Do not add the columns. In a separate 10,000-file run, the test harness stopped after 45 seconds with 1,595 items checked. That cutoff applies only to the test. Performance varies with file count, storage, system load and other applications. For large folders, try scanning a smaller subfolder first.
+Working set includes resident pages that can be shared. Private bytes measure committed private memory. Do not add the columns. In a separate 10,000-file run with v1.2.1, the test harness stopped after 45 seconds with 1,595 items checked. That cutoff applies only to the test. Performance varies with file count, storage, system load and other applications. For large folders, try scanning a smaller subfolder first.
 
 </details>
 

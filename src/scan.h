@@ -39,6 +39,7 @@ struct Result {
     DWORD error = 0;
 };
 struct Job {
+    bool single=false;
     wstring path;
     std::atomic<bool> cancel{false};
     std::atomic<unsigned> count{0};

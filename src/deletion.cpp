@@ -1,6 +1,7 @@
 #include "deletion.h"
 #include <cwctype>
 #include <knownfolders.h>
+#include <thread>
 
 bool isExplorerProcess(DWORD pid) {
     wchar_t windows[MAX_PATH];
@@ -345,13 +346,40 @@ bool DeleteTask::cancel() {
     BOOL enabled=FALSE;
     ComPtr<IUIAutomationInvokePattern> pattern;
     if (FAILED(view.cancel->get_CurrentIsEnabled(&enabled)) || !enabled ||
-        FAILED(view.cancel->GetCurrentPatternAs(UIA_InvokePatternId,IID_PPV_ARGS(&pattern))) || !pattern ||
-        FAILED(pattern->Invoke())) return false;
-    // Wait until the original operation has stopped before releasing any locks.
-    for (int n=0;n<30;++n) {
-        if (!IsWindowVisible(dialog)) { detached=true; break; }
+        FAILED(view.cancel->GetCurrentPatternAs(UIA_InvokePatternId,IID_PPV_ARGS(&pattern))) || !pattern) return false;
+
+    // Invoke can block the window's STA when multiple operation windows are
+    // active. Marshal only the verified Cancel action to an MTA worker. A
+    // late completion cannot release locks or trigger deletion by itself.
+    auto status=std::make_shared<std::atomic<HRESULT>>(E_PENDING);
+    IStream* stream=nullptr;
+    if (FAILED(CoMarshalInterThreadInterfaceInStream(__uuidof(IUIAutomationInvokePattern),
+                                                  pattern.Get(),&stream))) return false;
+    try {
+        std::thread([stream,status] {
+            HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+            if (FAILED(hr)) { stream->Release(); *status=hr; return; }
+            ComPtr<IUIAutomationInvokePattern> action;
+            hr=CoGetInterfaceAndReleaseStream(stream,IID_PPV_ARGS(&action));
+            if (SUCCEEDED(hr) && action) hr=action->Invoke();
+            else hr=E_FAIL;
+            action.Reset();
+            *status=hr;
+            CoUninitialize();
+        }).detach();
+    } catch (...) {
+        CoReleaseMarshalData(stream);
+        stream->Release();
+        return false;
+    }
+    // Require both a successful invocation and disappearance of the task.
+    const auto deadline=GetTickCount64()+6000;
+    while (GetTickCount64()<deadline) {
         ComPtr<IUIAutomationElement> remaining;
-        if (findTile(remaining) && !remaining) { detached=true; break; }
+        bool gone=!IsWindowVisible(dialog) || (findTile(remaining) && !remaining);
+        auto hr=status->load();
+        if (SUCCEEDED(hr) && gone) { detached=true; break; }
+        if (FAILED(hr) && hr!=E_PENDING) return false;
         Sleep(50);
     }
     return detached;
@@ -399,29 +427,19 @@ bool Target::overlaps(const Target& other) const {
 
 bool Target::erase() const {
     if (!unchanged()) return false;
-    if (!folder) {
-        // Request disposition on the very handle whose identity we verify.
-        Handle h(CreateFileW(path.c_str(),DELETE|FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
-            FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-        FILE_ID_INFO now{};
-        FILE_DISPOSITION_INFO disposition{TRUE};
-        if (!h || !GetFileInformationByHandleEx(h.h,FileIdInfo,&now,sizeof(now)) ||
-            memcmp(&identity,&now,sizeof(now)) ||
-            !SetFileInformationByHandle(h.h,FileDispositionInfo,&disposition,sizeof(disposition)))
-            return false;
-    } else {
-        // Shell receives one checked root only. No wildcards, recycling or undo.
-        ComPtr<IShellItem> item;
-        ComPtr<IFileOperation> operation;
-        BOOL aborted=TRUE;
-        if (FAILED(SHCreateItemFromParsingName(path.c_str(),nullptr,IID_PPV_ARGS(&item))) ||
-            FAILED(CoCreateInstance(CLSID_FileOperation,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&operation))) ||
-            FAILED(operation->SetOperationFlags(FOF_NO_UI|FOFX_EARLYFAILURE|FOF_NO_CONNECTED_ELEMENTS)) ||
-            FAILED(operation->DeleteItem(item.Get(),nullptr)) || !unchanged() ||
-            FAILED(operation->PerformOperations()) ||
-            FAILED(operation->GetAnyOperationsAborted(&aborted)) || aborted) return false;
-    }
+    // Set disposition on the verified object only. Windows refuses non-empty
+    // directories, so no unlisted descendant can be recursively removed.
+    Handle h(CreateFileW(path.c_str(),DELETE|FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));
+    FILE_ID_INFO now{};
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    if (!h || !GetFileInformationByHandleEx(h.h,FileIdInfo,&now,sizeof(now)) ||
+        memcmp(&identity,&now,sizeof(now)) ||
+        !SetFileInformationByHandle(h.h,FileDispositionInfo,&disposition,sizeof(disposition)))
+        return false;
+    CloseHandle(h.h);
+    h.h=nullptr;
     if (GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES) return false;
     DWORD error=GetLastError();
     return error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND;

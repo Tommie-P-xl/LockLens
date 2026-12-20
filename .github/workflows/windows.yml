@@ -57,17 +57,17 @@ jobs:
 
           下载 **LockLens.exe** 即可使用。把文件或文件夹拖到 EXE 上检测。双击启动托盘后，在资源管理器中选中一项，按 **Ctrl + Alt + F10**。
 
-          **修复特殊目录识别**　桌面、下载、文档、图片等特殊目录按 Windows 当前实际位置匹配中英文显示名。修复部分桌面删除任务只显示「仅可取消」、无法查看进程的问题。
+          **按文件处理占用**　文件名、所在文件夹、进程、PID 和状态合并到一张表。共用进程的文件排在一起。点击表头勾选框可全选或清空，点进程列可核对进程，按 F5 刷新。
 
-          **只读结果**　原路径无法核验时显示原因。找到候选项时仍可查看进程、PID 和占用明细。没有可用路径时可查看资源管理器提供的原始提示。
+          **紧凑界面**　可调整窗口大小，列表按需绘制，界面和滚动条跟随系统明暗主题。修复无滚动条时行高亮和点击范围未覆盖右侧的问题。右上角 GitHub 图标打开项目仓库。
 
-          **刷新补查**　重新选中原项目后可点「刷新」尝试检测。补查的路径仅供查看，不能据此结束进程或删除文件。
+          **区分两种状态**　「删除冲突」表示 Windows 报告了共享冲突。「正在使用」表示文件已打开，但未检测到共享冲突，可先回到资源管理器重试。
 
-          请先保存工作。部分选择会停止原批次，未选项目保留在队列里。永久删除文件夹包括其内容，已删除的项目无法恢复。
+          请先保存工作。部分选择会停止原批次，未选项目保留在队列里。仅删除确认过的文件和空文件夹。共享进程的其他工作也可能受到影响，已删除的项目无法恢复。
 
           **Quick start** — Download **LockLens.exe** and drop a file or folder onto it. Double-click for silent tray mode. Select one Explorer item and press **Ctrl + Alt + F10**.
 
-          Fixes localized and redirected known folders, including Desktop and Downloads. Unverified targets now show a reason and read-only usage details or the original Explorer message when available. Reselect and rescan to look up missing paths. Recovered candidates stay read-only.
+          Review one row per file with its processes, PIDs and status. Check files individually or use the header checkbox. Row selection now extends to the right edge with or without a scrollbar. Only confirmed files and empty folders can be deleted. Ending a shared process can affect other work. Save before continuing.
 
           The Windows ZIP includes the executable, license and documentation. The executable is unsigned. See **SHA256SUMS.txt** for checksums.
           NOTES

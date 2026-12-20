@@ -165,7 +165,7 @@ void scan(Job& job) {
     };
     visit(job.path, attrs);
     vector<wstring> folders;
-    if ((attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+    if (!job.single && (attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT))
         folders.push_back(job.path);
     while (!folders.empty() && !job.cancel) {
         auto parent = std::move(folders.back());

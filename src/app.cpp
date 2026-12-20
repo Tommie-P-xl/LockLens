@@ -10,6 +10,7 @@ bool missingSelection = false;
 
 std::shared_ptr<Job> active;
 Result results;
+vector<FileLine> lines;
 bool updating = false;
 constexpr UINT done = WM_APP + 20;
 
@@ -33,32 +34,29 @@ wstring input() {
 }
 int selection() { return ListView_GetNextItem(list, -1, LVNI_SELECTED); }
 
-void details() {
-    int i = selection();
-    const Owner* o = i >= 0 && i < static_cast<int>(results.owners.size()) ? &results.owners[i] : nullptr;
-    bool allowed = o && o->allowed && !active;
-    enable(ID_CLOSE, allowed);
-    enable(ID_FORCE, allowed);
-    label(ID_IMAGE, tr(L"程序路径      ", L"Program      ") + (o ? (o->image.empty() ?
-        wstring(tr(L"无法读取", L"Unavailable")) : o->image) : wstring(L"—")));
-    label(ID_MATCH, tr(L"占用示例      ", L"Example      ") + (o ? o->example : wstring(L"—")));
-    label(ID_HINT, !o ? (results.owners.size()>1 ?
-        tr(L"请先在列表中选择要关闭的程序。", L"Select the process you want to close.") :
-        tr(L"只检测占用，不会删除你的文件。", L"LockLens never deletes your files.")) :
-        allowed ? (o->conflict ?
-            tr(L"多个程序可能同时使用此文件。\r\n请先保存工作，再尝试正常关闭。", L"Other apps may share this file.\r\nSave your work before closing.") :
-            tr(L"该程序正在使用文件，但可能允许删除。请先重试删除。", L"This app may allow deletion. Try deleting the file first.")) :
-        tr(L"系统、其他用户或受保护的进程仅供查看。", L"System, other-user or protected process. View only."));
+FileLine* selected() {
+    int i=selection();
+    return i>=0 && i<static_cast<int>(lines.size())?&lines[i]:nullptr;
 }
-
+void details() {
+    auto line=selected();
+    const Owner* o=line && line->current>=0?&line->owners[line->current]:nullptr;
+    bool allowed=o && o->allowed && !active;
+    enable(ID_CLOSE,allowed);
+    enable(ID_FORCE,allowed);
+    label(ID_SELECTED,line?line->path:L"");
+    label(ID_HINT,!line?L"":!o?tr(L"点击进程列选择一个进程",L"Click the process column to select a process"):
+        !allowed?tr(L"受保护的进程仅供查看",L"Protected process. View only."):
+        L"PID "+std::to_wstring(o->pid)+L"   "+o->image);
+}
 void reset() {
     KillTimer(panel, 2);
-    enable(ID_USAGE,false);
+    lines.clear();
     results = {};
-    ListView_DeleteAllItems(list);
+    ListView_SetItemCount(list,0);
     emptyState(tr(L"将文件或文件夹拖到这里", L"Drop one file or folder here"));
     details();
-    label(ID_INFO, tr(L"相关进程", L"Processes"));
+    label(ID_INFO, tr(L"文件占用", L"File usage"));
 }
 void showResults() {
     results = std::move(active->result);
@@ -75,7 +73,7 @@ void showResults() {
         return;
     }
     const auto size = results.owners.size();
-    enable(ID_USAGE,!results.usage.empty());
+
     wstring summary = !size ? tr(L"未检测到占用", L"No users detected") :
         std::to_wstring(size)+tr(L" 个进程  ·  删除冲突 ",L" processes  ·  Conflicts ")+
         std::to_wstring(results.conflicts)+L" / "+std::to_wstring(results.usage.size());
@@ -85,23 +83,11 @@ void showResults() {
     emptyState(size ? nullptr : results.skipped ?
         tr(L"部分位置无法检查，请核对路径和权限",L"Some items were skipped. Check the path and permissions.") :
         tr(L"请回到资源管理器重试删除",L"Try deleting the item again in Explorer"));
-    int i = 0;
-    for (auto& o : results.owners) {
-        wstring name = o.image.empty() ? tr(L"未知进程", L"Unknown") : leaf(o.image);
-        LVITEMW row{};
-        row.mask = LVIF_TEXT;
-        row.iItem = i;
-        row.pszText = name.data();
-        ListView_InsertItem(list, &row);
-        wstring pid = std::to_wstring(o.pid), hits = std::to_wstring(o.hits);
-        wstring state = o.conflict ? tr(L"删除冲突", L"Conflict") : tr(L"正在使用", L"In use");
-        ListView_SetItemText(list, i, 1, pid.data());
-        ListView_SetItemText(list, i, 2, hits.data());
-        ListView_SetItemText(list, i, 3, state.data());
-        ++i;
-    }
-    if (size == 1) ListView_SetItemState(list, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-    if (size > 1) ListView_SetItemState(list, 0, LVIS_FOCUSED, LVIS_FOCUSED);
+    lines=byFile(results);
+    groupFiles(lines,[](const FileLine& line)->const FileLine&{return line;});
+    ListView_SetItemCount(list,static_cast<int>(lines.size()));
+    ui::fitStatusColumn();
+    if (!lines.empty()) ListView_SetItemState(list,0,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
     details();
 }
 
@@ -145,10 +131,10 @@ void browse(bool folder) {
 }
 
 void action(bool force) {
-    int i = selection();
-    if (active || i < 0 || i >= static_cast<int>(results.owners.size())) return;
-    KillTimer(panel, 2);
-    Owner o = results.owners[i];
+    auto line=selected();
+    if (active || !line || line->current<0) return;
+    KillTimer(panel,2);
+    Owner o=line->owners[line->current];
     if (!o.allowed) return;
     wstring question = tr(L"强制结束 ", L"Force quit ") + leaf(o.image) + L"  (PID " +
         std::to_wstring(o.pid) + L") ?\n\n" + o.image + L"\n\n" +
@@ -178,23 +164,11 @@ void init(HWND hwnd, const wstring& path) {
 
     SendMessageW(panel, WM_SETICON, ICON_BIG, (LPARAM)LoadIconW(instance, MAKEINTRESOURCEW(ID_ICON)));
 
-    label(ID_TITLE, tr(L"文件占用检测", L"File usage"));
-    label(ID_GUIDE, tr(L"拖入文件或文件夹，或粘贴路径后按回车。", L"Drop one file or folder here, or paste a path and press Enter."));
     label(ID_FILE, tr(L"文件", L"File"));
     label(ID_DIR, tr(L"文件夹", L"Folder"));
     label(ID_SCAN, tr(L"检测", L"Scan"));
-    label(ID_USAGE,tr(L"占用明细",L"Usage details"));
     label(ID_CLOSE, tr(L"正常关闭", L"Close app"));
     label(ID_FORCE, tr(L"强制结束", L"Force quit"));
-    ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-
-    int index = 0;
-    for (auto name : {tr(L"进程名称", L"Process"), L"PID", tr(L"项目数", L"Items"), tr(L"文件状态", L"File status")}) {
-        LVCOLUMNW col{};
-        col.mask = LVCF_TEXT;
-        col.pszText = const_cast<wchar_t*>(name);
-        ListView_InsertColumn(list, index++, &col);
-    }
     ui::init(hwnd,list);
     DragAcceptFiles(panel, TRUE);
     start(path);
@@ -204,6 +178,8 @@ void init(HWND hwnd, const wstring& path) {
 INT_PTR CALLBACK dialog(HWND h, UINT msg, WPARAM w, LPARAM l) {
     switch(msg) {
     case WM_INITDIALOG: init(h, *reinterpret_cast<wstring*>(l)); return TRUE;
+    case WM_SIZE: ui::resize(); return FALSE;
+    case WM_GETMINMAXINFO: if (ui::window) ui::minimum(l); return FALSE;
     case WM_DPICHANGED: PostMessageW(h, WM_APP+21, 0, 0); return FALSE;
     case WM_APP+21: ui::layout(); return TRUE;
     case WM_SETTINGCHANGE: case WM_THEMECHANGED: case WM_SYSCOLORCHANGE:
@@ -217,7 +193,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC: {
         auto id = GetDlgCtrlID((HWND)l);
-        bool card = id == ID_PATH || id == ID_IMAGE || id == ID_MATCH;
+        bool card = id == ID_PATH;
         auto& c = ui::color;
         SetTextColor((HDC)w, id==ID_TITLE || id==ID_PATH ? c.text : id==ID_INFO ? c.accent : c.muted);
         SetBkColor((HDC)w,card?c.card:c.page);
@@ -225,7 +201,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT msg, WPARAM w, LPARAM l) {
     }
     case WM_DRAWITEM: {
         auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(l);
-        if (item.CtlID==ID_COLUMNS) ui::drawHeader(item);
+        if (item.CtlID==ID_COLUMNS) ui::header(item);
         else if (item.CtlID==ID_EMPTY) ui::drawEmpty(item);
         else ui::drawButton(item);
         return TRUE;
@@ -241,22 +217,30 @@ INT_PTR CALLBACK dialog(HWND h, UINT msg, WPARAM w, LPARAM l) {
         DragFinish(drop);
         return TRUE;
     }
-    case WM_NOTIFY:
-        if (((NMHDR*)l)->hwndFrom == list && ((NMHDR*)l)->code == LVN_ITEMCHANGED) details();
-        if (((NMHDR*)l)->hwndFrom == list && ((NMHDR*)l)->code == NM_CUSTOMDRAW) {
-            auto& draw = *reinterpret_cast<NMLVCUSTOMDRAW*>(l);
-            if (draw.nmcd.dwDrawStage == CDDS_PREPAINT) {
-                SetWindowLongPtrW(h,DWLP_MSGRESULT,CDRF_NOTIFYITEMDRAW);
-                return TRUE;
-            }
-            auto i = draw.nmcd.dwItemSpec;
-            if (draw.nmcd.dwDrawStage == CDDS_ITEMPREPAINT && i < results.owners.size()) {
-                ui::drawRow(draw,results.owners[i].conflict);
-                SetWindowLongPtrW(h,DWLP_MSGRESULT,CDRF_SKIPDEFAULT);
-                return TRUE;
-            }
+    case WM_NOTIFY: {
+        auto hdr=reinterpret_cast<NMHDR*>(l);
+        if (hdr->hwndFrom!=list) return FALSE;
+        int i=ui::index(hdr);
+        if (ui::notify(hdr,i>=0 && i<static_cast<int>(lines.size())?&lines[i]:nullptr)) return TRUE;
+        if (hdr->code==LVN_ITEMCHANGED) details();
+        if (hdr->code==LVN_KEYDOWN) {
+            auto key=reinterpret_cast<NMLVKEYDOWN*>(l)->wVKey;
+            if (key=='C' && GetKeyState(VK_CONTROL)<0 && selected()) ui::copyText(selected()->details());
+            if (key==VK_F5 && !active) start(input());
         }
+        if (hdr->code==NM_CLICK && reinterpret_cast<NMITEMACTIVATE*>(l)->iSubItem==2 && selected())
+            PostMessageW(h,WM_CONTEXTMENU,(WPARAM)list,0);
         return FALSE;
+    }
+    case WM_CONTEXTMENU: {
+        if ((HWND)w!=list || active) return FALSE;
+        auto line=selected();
+        KillTimer(panel,2);
+        int cmd=ui::menu(line);
+        if (cmd==ui::rescan) start(input());
+        if (cmd>=ui::firstOwner && line) { line->current=cmd-ui::firstOwner; details(); }
+        return TRUE;
+    }
     case done: showResults(); return TRUE;
     case WM_TIMER:
         if (w == 1 && active && !active->cancel)
@@ -275,7 +259,7 @@ INT_PTR CALLBACK dialog(HWND h, UINT msg, WPARAM w, LPARAM l) {
             break;
         case ID_FILE: browse(false); break;
         case ID_DIR: browse(true); break;
-        case ID_USAGE: if (!active) showUsage(panel,results); break;
+        case ID_GITHUB: ui::github(); break;
         case ID_CLOSE: action(false); break;
         case ID_FORCE: action(true); break;
         case IDOK:

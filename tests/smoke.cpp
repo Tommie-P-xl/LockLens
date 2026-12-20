@@ -1,4 +1,5 @@
 #include "../src/deletion.h"
+#include "../src/files.h"
 #include <cstdio>
 #include <filesystem>
 namespace fs = std::filesystem;
@@ -39,6 +40,21 @@ static int helper(const wchar_t* path, const wchar_t* ready) {
 #define CHECK(x) do { if (!(x)) { printf("Failed at line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 int wmain(int argc, wchar_t** argv) {
     if (argc == 3) return helper(argv[1],argv[2]);
+    Result grouped;
+    for (DWORD id:{1,2,3}) {
+        auto& owner=grouped.owners.emplace_back();
+        owner.pid=id;
+        owner.image=L"test.exe";
+    }
+    grouped.usage={{L"C:\\A\\delta.txt",{1,3},true},{L"C:\\B\\beta.txt",{2},true},
+                   {L"C:\\A\\alpha.txt",{1},false},{L"C:\\B\\delta.txt",{3},true}};
+    auto lines=byFile(grouped);
+    lines[0].checked=true;
+    groupFiles(lines,[](const FileLine& line)->const FileLine& {return line;});
+    CHECK(lines.size()==4 && lines[0].cells[0]==L"alpha.txt" && lines[3].cells[0]==L"beta.txt");
+    CHECK(lines[1].checked && lines[1].owners.size()==2 && lines[1].owners[0].example==grouped.usage[0].path);
+    CHECK(lines[2].cells[1]==L"C:\\B" && !lines[2].checked && !lines[0].conflict);
+    puts("PASS: file grouping, multi-process path, same names, preserved check state and per-file identity.");
     CHECK(DeleteTask::permanent(L"正在从 示例 中删除 1 个项目 - 已中断 - 已完成 0%"));
     CHECK(DeleteTask::permanent(L"正在删除 2 个项目"));
     CHECK(DeleteTask::permanent(L"Deleting 1 item from Files - Interrupted - 0% complete"));
@@ -276,10 +292,11 @@ int wmain(int argc, wchar_t** argv) {
     Target fresh, kept;
     CHECK(fresh.capture(file.wstring()) && kept.capture(sibling.wstring()));
     CHECK(!fresh.overlaps(kept) && parent.overlaps(kept));
+    CHECK(!parent.erase() && fresh.unchanged() && kept.unchanged());
     CHECK(fresh.erase() && !fs::exists(file) && kept.unchanged());
     CHECK(!fresh.erase() && kept.unchanged());
     fs::remove(sibling);
-    fs::remove(dir);
+    CHECK(parent.erase() && !fs::exists(dir));
     fs::remove(base);
     puts(session ? "PASS: multiple users, file, directory, recursion, cancel, stale PID, released handle, graceful and forced close."
                  : "PASS: detection and session-0 protection. Interactive close tests skipped.");
